@@ -1,0 +1,1201 @@
+import SwiftUI
+import UniformTypeIdentifiers
+#if os(macOS)
+import AppKit
+#endif
+
+/// The per-frame part of a note: reads the live viewport and the pointer interaction,
+/// runs residency for the visible region, and draws through one Canvas.
+///
+/// Its inputs from `Note` change only when the app's data changes (`indexRevision`).
+/// Viewport changes reach it through `SurfaceState` and never re-run `ContentIndex.sync`
+/// or the app's content view bodies (I-1).
+struct NoteSurface<ID: Hashable & Sendable>: View {
+
+    /// Changes when a pass leaves admissions pending, so `.task(id:)` restarts the pump.
+    private struct PumpKey: Hashable {
+        let generation: Int
+    }
+
+    /// Delay before the next admission pass, about one frame at 120 Hz.
+    static var admissionPassDelay: Duration { .milliseconds(8) }
+
+    /// The declared collections (Stage 3a); `index` names each content's collection.
+    let sources: [ContentSource<ID>]
+    let index: ContentIndex<ID>
+    let indexRevision: Int
+    let residency: Residency<ID>
+    let state: SurfaceState<ID>
+    let configuration: NoteConfiguration
+    let connectors: ConnectorIndex<ID>
+    let connectionRule: (NoteConnection<ID>) -> Bool
+    /// The app's selection drawing; nil draws nothing.
+    let decoration: (@Sendable (inout GraphicsContext, NoteSelectionContext<ID>) -> Void)?
+    /// Controls the app places near the selection.
+    let accessory: ((NoteSelectionContext<ID>) -> AnyView)?
+    /// World layers (N-LAYER-1), in the order the app added them.
+    let layers: [NoteLayer]
+    /// External drops the app takes (T-2).
+    var drop: DropHandling?
+    /// App views on selected connectors (T-6).
+    var connectorAccessory: ((NoteConnectorAccessoryContext<ID>) -> AnyView)?
+    /// Screen-fixed app views (T-7).
+    var overlays: [(alignment: Alignment, view: AnyView)] = []
+    /// The affordance layer (Stage 3i UI-1).
+    var affordances: (NoteAffordanceContext<ID>) -> AnyView = { AnyView(NoteStandardAffordances($0)) }
+
+    struct DropHandling {
+        let types: [UTType]
+        let handler: (NoteDrop<ID>) -> Bool
+    }
+
+    /// The collection and offset of the content at `position` of the index (A-4).
+    private func source(_ position: Int) -> (source: ContentSource<ID>, offset: Int) {
+        (sources[index.sourceIndices[position]], index.dataOffsets[position])
+    }
+
+    /// True between the first change and the end of a pointer gesture.
+    @State private var isPointerDown = false
+    /// The current press was reported as a double click: its release is no single tap.
+    @State private var pressWasDoubleClick = false
+    /// The content whose drag region is being dragged and the region at the drag's start
+    /// (T-5): its handle stays while it moves, also after its live view went away.
+    @State private var regionDrag: (id: ID, region: CGRect)?
+    /// Reset by SwiftUI when a region drag ends or is cancelled.
+    @GestureState private var isRegionGestureActive = false
+    /// Reset by SwiftUI when the gesture ends or is cancelled.
+    @GestureState private var isGestureActive = false
+    @Environment(\.displayScale) private var displayScale
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        GeometryReader { proxy in
+            surface(size: proxy.size)
+                .onChange(of: proxy.size, initial: true) { _, size in state.surfaceSize = size }
+        }
+    }
+
+    private func surface(size: CGSize) -> some View {
+        let viewport = state.viewport
+        let machine = state.machine
+        let editing = state.editing
+        _ = state.admissionTick
+
+        let visibleWorld = viewport.screenToWorld(CGRect(origin: .zero, size: size))
+        let enterRect = visibleWorld.insetBy(
+            dx: -visibleWorld.width * configuration.enterMargin,
+            dy: -visibleWorld.height * configuration.enterMargin
+        )
+        let leaveRect = visibleWorld.insetBy(
+            dx: -visibleWorld.width * configuration.leaveMargin,
+            dy: -visibleWorld.height * configuration.leaveMargin
+        )
+
+        // Value captures keep this pass consistent even if the index is rebuilt later.
+        let ids = index.ids
+        let frames = index.frames
+        let offsets = index.dataOffsets
+        let sourceIndices = index.sourceIndices
+        let positionByID = index.positionByID
+
+        let visible = residency.update(
+            ids: ids,
+            frames: frames,
+            leaveBand: index.positions(intersecting: leaveRect),
+            enterRect: enterRect,
+            visibleRect: visibleWorld,
+            admissions: configuration.admissionsPerPass
+        )
+
+        // Live contents (L-2): who draws each registered one this pass.
+        let overrides = machine.overrides
+        let live = liveState(editing: editing, overrides: overrides, frames: frames, positionByID: positionByID, offsets: offsets,
+                             resident: residency.resident, visibleWorld: visibleWorld, zoom: viewport.zoom)
+
+        // Contents being dragged or resized are drawn by the interaction layer only; the
+        // edited content and contents the overlay shows are drawn by their live views only.
+        var interaction = Self.interactionLayout(machine.mode, excluding: live.overlayOwned)
+        if let layout = interaction, index.hasRotation {
+            // The layer holds the rotated contents (Stage 3b RT-2).
+            let bounds = layout.entries.reduce(CGRect.null) { $0.union(RotatedFrame($1.frame, angle: angle($1.id)).bounds) }
+            interaction = InteractionLayout(entries: layout.entries, bounds: bounds, translation: layout.translation)
+        }
+        var hidden = Set(interaction?.entries.map(\.id) ?? []).union(live.overlayOwned)
+        if let editing, positionByID[editing] != nil {
+            hidden.insert(editing)
+        }
+        var readyPositions: [Int] = []
+        readyPositions.reserveCapacity(residency.ready.count)
+        for id in residency.ready where !hidden.contains(id) {
+            guard let position = positionByID[id] else {
+                preconditionFailure("Residency invariant violated: a ready content is missing from the index")
+            }
+            readyPositions.append(position)
+        }
+        // Chunk bounds hold the rotated contents (Stage 3b RT-2).
+        let rotations = index.rotations
+        let hasRotation = index.hasRotation
+        func placement(_ position: Int) -> RotatedFrame {
+            RotatedFrame(frames[position], angle: hasRotation ? rotations[position] : 0)
+        }
+        let plan = ChunkPlan(
+            positions: readyPositions, frames: index.bounds, sourceIndices: sourceIndices, dataOffsets: offsets,
+            contentsPerChunk: configuration.contentsPerChunk
+        )
+
+        var layerFrames: [RotatedFrame] = []
+        var chunks: [RenderSnapshot.Layer] = []
+        for chunk in plan.chunks where chunk.bounds.intersects(visibleWorld) {
+            let start = layerFrames.count
+            for position in chunk.positions {
+                layerFrames.append(placement(position))
+            }
+            chunks.append(.init(tag: chunk.key, origin: chunk.bounds.origin, frames: start..<layerFrames.count))
+        }
+        var interactionLayer: RenderSnapshot.Layer?
+        if let interaction {
+            let start = layerFrames.count
+            for entry in interaction.entries {
+                layerFrames.append(RotatedFrame(
+                    entry.frame.offsetBy(dx: interaction.translation.width, dy: interaction.translation.height), angle: angle(entry.id)
+                ))
+            }
+            interactionLayer = .init(
+                tag: NoteRenderer.interactionTag,
+                origin: CGPoint(
+                    x: interaction.bounds.minX + interaction.translation.width,
+                    y: interaction.bounds.minY + interaction.translation.height
+                ),
+                frames: start..<layerFrames.count
+            )
+        }
+        let readySet = residency.readySet
+        var placeholders: [RotatedFrame] = []
+        for position in visible where !readySet.contains(ids[position]) && !hidden.contains(ids[position]) {
+            placeholders.append(placement(position))
+        }
+
+        let jointOverrides = machine.jointOverrides
+        _ = state.ports.revision
+        let connectorDrawing = connectorDrawing(visibleWorld: visibleWorld, overrides: overrides, joints: jointOverrides)
+
+        let selection = state.selection
+        let selectionContext = selectionContext(
+            machine: machine, selection: selection, editing: editing, visibleWorld: visibleWorld,
+            viewport: viewport, frames: frames, positionByID: positionByID, offsets: offsets
+        )
+        let decorate: (@Sendable (inout GraphicsContext) -> Void)?
+        if let drawer = decoration {
+            decorate = { (context: inout GraphicsContext) in drawer(&context, selectionContext) }
+        } else {
+            decorate = nil
+        }
+        // World layers draw from what they read now; a change there redraws this pass.
+        let layerContext = NoteLayerContext(
+            viewport: viewport, visibleWorld: visibleWorld, displayScale: max(displayScale, 1),
+            isViewportMoving: state.isViewportMoving, colorScheme: colorScheme
+        )
+        let layersBelow = layers.filter { $0.placement == .belowContents }.map { $0.drawing(layerContext) }
+        let layersAbove = layers.filter { $0.placement == .aboveContents }.map { $0.drawing(layerContext) }
+        let snapshot = RenderSnapshot(
+            viewport: viewport,
+            layersBelow: layersBelow,
+            layersAbove: layersAbove,
+            connectorStrokes: connectorDrawing.strokes,
+            connectorFills: connectorDrawing.fills,
+            connectorLabels: connectorDrawing.labels,
+            chunks: chunks,
+            interaction: interactionLayer,
+            layerFrames: layerFrames,
+            placeholders: placeholders,
+            placeholderColor: configuration.placeholderColor,
+            placeholderCornerRadius: configuration.placeholderCornerRadius,
+            decoration: decorate
+        )
+        let pumpKey: PumpKey? = residency.pendingCount > 0 ? PumpKey(generation: residency.generation) : nil
+        let sources = sources
+        let state = state
+        let ports = state.ports
+        let chunkContext = ChunkContext<ID>(
+            indexRevision: indexRevision,
+            reportFit: { id, size in state.reportFit(id: id, size: size) },
+            declarePorts: { id, list, size in ports.declare(id, ports: list, size: size) },
+            fitOwner: ObjectIdentifier(state),
+            selection: state.selectionMirror,
+            live: state.live
+        )
+        // The interaction layer may hold contents of several collections: one typed
+        // chunk per collection, stacked in data order.
+        var interactionGroups: [(source: Int, entries: [ChunkEntry<ID>])] = []
+        if let interaction {
+            for entry in interaction.entries {
+                guard let position = positionByID[entry.id] else { continue }
+                let item = ChunkEntry(
+                    id: entry.id, dataOffset: offsets[position],
+                    frame: entry.frame.offsetBy(dx: -interaction.bounds.minX, dy: -interaction.bounds.minY),
+                    rotation: hasRotation ? rotations[position] : 0
+                )
+                if let last = interactionGroups.indices.last, interactionGroups[last].source == sourceIndices[position] {
+                    interactionGroups[last].entries.append(item)
+                } else {
+                    interactionGroups.append((sourceIndices[position], [item]))
+                }
+            }
+        }
+
+        // CN-5: the timeline runs only while a moving dash is drawn; it is always present
+        // so the Canvas (and its symbols) keep their identity.
+        let animatesConnectors = !reduceMotion && connectorDrawing.strokes.contains { $0.isAnimated }
+        let canvas = TimelineView(.animation(paused: !animatesConnectors)) { timeline in
+            Canvas(
+                opaque: false,
+                colorMode: .nonLinear,
+                rendersAsynchronously: false,
+                renderer: NoteRenderer.makeRenderer(snapshot: snapshot, time: animatesConnectors ? timeline.date.timeIntervalSinceReferenceDate : 0)
+            ) {
+                ForEach(plan.chunks, id: \.key) { chunk in
+                    sources[sourceIndices[chunk.positions[0]]].chunk(
+                        chunk.positions.map { position in
+                            ChunkEntry(
+                                id: ids[position],
+                                dataOffset: offsets[position],
+                                frame: frames[position].offsetBy(dx: -chunk.bounds.minX, dy: -chunk.bounds.minY),
+                                rotation: hasRotation ? rotations[position] : 0
+                            )
+                        },
+                        size: chunk.bounds.size,
+                        context: chunkContext
+                    )
+                    .tag(chunk.key)
+                }
+                if let interaction {
+                    ZStack(alignment: .topLeading) {
+                        ForEach(interactionGroups.indices, id: \.self) { group in
+                            sources[interactionGroups[group].source].chunk(
+                                interactionGroups[group].entries, size: interaction.bounds.size, context: chunkContext
+                            )
+                        }
+                    }
+                    .frame(width: interaction.bounds.width, height: interaction.bounds.height, alignment: .topLeading)
+                    .tag(NoteRenderer.interactionTag)
+                }
+            }
+        }
+        .contentShape(Rectangle())
+        .onContinuousHover(coordinateSpace: .local) { phase in
+            // T-4: the content under the pointer, as a press would hit it.
+            switch phase {
+            case .active(let location) where configuration.allowsContentInteraction:
+                let world = viewport.screenToWorld(location)
+                state.selectionMirror.hover(index.topmostPosition(at: world).map { index.ids[$0] })
+            default:
+                state.selectionMirror.hover(nil)
+            }
+        }
+        .gesture(pointerGesture(viewport: viewport))
+        .onChange(of: isRegionGestureActive) { wasActive, isActive in
+            guard wasActive, !isActive else { return }
+            // A region drag cancelled instead of ended leaves no interaction behind.
+            Task { @MainActor in
+                guard regionDrag != nil else { return }
+                regionDrag = nil
+                state.cancelPointerInteraction()
+            }
+        }
+        .onChange(of: isGestureActive) { wasActive, isActive in
+            guard wasActive, !isActive else { return }
+            // `onEnded` clears `isPointerDown`; if the gesture was cancelled instead it
+            // never runs. Check after the current update so the order does not matter.
+            Task { @MainActor in
+                guard isPointerDown else { return }
+                isPointerDown = false
+                state.cancelPointerInteraction()
+            }
+        }
+        .task(id: pumpKey) {
+            guard pumpKey != nil else { return }
+            do {
+                try await Task.sleep(for: Self.admissionPassDelay)
+            } catch {
+                return
+            }
+            state.requestAdmissionPass()
+        }
+
+        return ZStack(alignment: .topLeading) {
+            canvas
+            ForEach(live.rows, id: \.self) { id in
+                if let position = positionByID[id] {
+                    overlayRow(id: id, position: position, presentation: live.presentations[id], editing: editing,
+                               overrides: overrides, frames: frames, offsets: offsets, viewport: viewport,
+                               minimumPosterScale: live.minimumPosterScale, needsSharperPoster: live.unsharp.contains(id))
+                        .environment(\.isNoteSelected, selection.contains(id))
+                        .environment(\.isNoteHovered, state.selectionMirror.hovered == id)
+                        .environment(\.isNoteDropTarget, state.selectionMirror.dropTarget == id)
+                }
+            }
+            affordances(affordanceContext(
+                selection: selectionContext, editing: editing, frames: frames, positionByID: positionByID, offsets: offsets, viewport: viewport
+            ))
+            ForEach(dragRegionIDs(editing: editing), id: \.self) { id in
+                dragRegionHandle(id: id, overrides: overrides, viewport: viewport)
+            }
+            if let connectorAccessory {
+                ForEach(connectorAccessoryContexts(selection: selection, overrides: overrides, viewport: viewport), id: \.id) { context in
+                    connectorAccessory(context).position(context.point)
+                }
+            }
+            if let accessory {
+                accessory(selectionContext)
+            }
+            ForEach(overlays.indices, id: \.self) { index in
+                overlays[index].view
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: overlays[index].alignment)
+            }
+        }
+        .coordinateSpace(.named(NoteSurfaceSpace.name))
+        .modifier(DropModifier(drop: drop, delegate: dropDelegate(viewport: viewport)))
+        .onChange(of: live.intents, initial: true) { old, new in
+            state.live.updateIntents(new.active, among: old.registered.union(new.registered))
+        }
+        .onChange(of: displayScale) {
+            // L-6: posters belong to a display scale.
+            state.live.dropAllPosters()
+        }
+        .onChange(of: live.resizedPosters) { _, ids in
+            // L-6: a poster belongs to the content's size.
+            for id in ids { state.live.dropPoster(for: id) }
+        }
+        .onChange(of: indexRevision) {
+            // L-6: posters of contents no longer in the app's data are dropped.
+            let index = index
+            state.live.retainPosters { key in (key.base as? ID).map { index.positionByID[$0] != nil } ?? false }
+        }
+    }
+
+    // MARK: - Overlay rows (editing and LiveNode)
+
+    /// What the overlay holds this pass: the presentation of every registered live
+    /// content, the contents it draws instead of the Canvas, its rows (mounted live
+    /// contents and the edited content) and the live intents.
+    private struct LiveState {
+        var presentations: [ID: LivePresentation] = [:]
+        var overlayOwned: Set<ID> = []
+        var rows: [ID] = []
+        var intents = LiveIntents()
+        /// The app's live condition per registered content.
+        var kept: Set<ID> = []
+        /// Registered contents whose poster was taken at another size than the app's
+        /// frame (L-6).
+        var resizedPosters: Set<AnyHashable> = []
+        /// Visible contents whose poster has fewer pixels than the zoom needs (L-7).
+        var unsharp: Set<ID> = []
+        /// The least poster scale at the current zoom (L-7).
+        var minimumPosterScale: CGFloat = 1
+    }
+
+    struct LiveIntents: Equatable {
+        var active: Set<AnyHashable> = []
+        var registered: Set<AnyHashable> = []
+    }
+
+    private func liveState(
+        editing: ID?, overrides: [ID: CGRect], frames: [CGRect], positionByID: [ID: Int], offsets: [Int], resident: Set<ID>,
+        visibleWorld: CGRect, zoom: CGFloat
+    ) -> LiveState {
+        var result = LiveState()
+        let live = state.live
+        let panning = state.isViewportMoving
+        let minimumScale = LiveCoordinator.minimumPosterScale(displayScale: displayScale, zoom: zoom)
+        result.minimumPosterScale = minimumScale
+        // Only registered (resident or mounted) contents: never every content (L-1).
+        for key in live.registrations.keys {
+            guard let id = key.base as? ID, let position = positionByID[id] else { continue }
+            let kept = sources[index.sourceIndices[position]].isKeptLive(at: offsets[position])
+            let isEdited = editing == id
+            let frame = overrides[id] ?? frames[position]
+            let size = frame.size
+            // Only a content in the visible region asks for a sharper poster (L-7).
+            let shown = frame.intersects(visibleWorld) ? minimumScale : nil
+            let presentation = live.presentation(
+                for: key, size: size, editing: isEdited, keep: kept, panning: panning, minimumScale: shown
+            )
+            if shown != nil, !LiveCoordinator.isSharp(live.poster(for: key, size: size), minimumScale: minimumScale) {
+                result.unsharp.insert(id)
+            }
+            result.presentations[id] = presentation
+            result.intents.registered.insert(key)
+            if isEdited || kept {
+                result.intents.active.insert(key)
+            }
+            if kept { result.kept.insert(id) }
+            if presentation.owner == .overlay { result.overlayOwned.insert(id) }
+            // L-1a: rows are bounded by residency. The row's own live registration keeps
+            // the content registered, so without this check a mounted row would never go.
+            if presentation.isMounted, resident.contains(id) { result.rows.append(id) }
+            if live.hasPoster(sizedOtherThan: frames[position].size, for: key) { result.resizedPosters.insert(key) }
+        }
+        if let editing, positionByID[editing] != nil, !result.rows.contains(editing) {
+            result.rows.append(editing)
+        }
+        result.rows.sort { (positionByID[$0] ?? 0) < (positionByID[$1] ?? 0) }
+        return result
+    }
+
+    /// A content's real view above the Canvas, laid out at its world size and
+    /// transformed to its screen frame: the edited content (its live editor) or a
+    /// mounted LiveNode content. Visible and taking input as its presentation says.
+    private func overlayRow(
+        id: ID, position: Int, presentation: LivePresentation?, editing: ID?,
+        overrides: [ID: CGRect], frames: [CGRect], offsets: [Int], viewport: Viewport,
+        minimumPosterScale: CGFloat, needsSharperPoster: Bool
+    ) -> some View {
+        let frame = overrides[id] ?? frames[position]
+        let screen = viewport.worldToScreen(frame)
+        let (contentSource, offset) = source(position)
+        let state = state
+        let isEdited = editing == id
+        let isVisible = presentation?.isVisible ?? true
+        let takesInput = presentation?.takesInput ?? isEdited
+        let host = LiveHost(
+            id: AnyHashable(id), size: frame.size, phase: .live, coordinator: state.live,
+            takesInput: takesInput, isSurfaceVisible: isVisible,
+            defersWrites: isEdited || contentSource.isKeptLive(at: offset) || state.isViewportMoving,
+            posterScale: max(displayScale, 1),
+            minimumPosterScale: minimumPosterScale,
+            needsSharperPoster: needsSharperPoster
+        )
+        return contentSource.view(at: offset)
+            .environment(\.isNoteEditing, isEdited)
+            .environment(\.noteLiveHost, host)
+            .environment(\.noteRenderPhase, .live)
+            .environment(\.noteFitContent, NoteFitAction(owner: ObjectIdentifier(state), id: id) { size in state.reportFit(id: id, size: size) })
+            .environment(\.noteContentPorts, NotePortsAction(owner: ObjectIdentifier(state), id: id) { list, size in
+                state.ports.declare(id, ports: list, size: size)
+            })
+            .environment(\.noteEditingStartPoint, isEdited && state.editingStart?.id == id ? state.editingStart?.point : nil)
+            .environment(\.noteEndEditing, NoteEndEditingAction { state.endEditing() })
+            .environment(\.noteDragRegionReport, { [regions = state.dragRegions] rect in regions.report(id, rect) })
+            // Native views render at the zoomed resolution; posters stay at the display's.
+            .environment(\.displayScale, max(displayScale, 1) * max(viewport.zoom, 1))
+            .frame(width: frame.width, height: frame.height)
+            .coordinateSpace(.named(NoteContentSpace.name))
+            .rotationEffect(.radians(angle(id)))
+            .scaleEffect(viewport.zoom, anchor: .topLeading)
+            .offset(x: screen.minX, y: screen.minY)
+            .opacity(isVisible ? 1 : 0)
+            .allowsHitTesting(takesInput)
+            .id(id)
+            #if os(macOS)
+            .onExitCommand { if isEdited { state.endEditing() } }
+            #endif
+    }
+
+    private func doubleClick(at screenPoint: CGPoint, viewport: Viewport) {
+        let world = viewport.screenToWorld(screenPoint)
+        guard let position = index.topmostPosition(at: world) else {
+            let target: NoteTap<ID>.Target = connector(at: world, viewport: viewport).map { .connector($0) } ?? .empty
+            state.doubleClick(target, at: world, isEditable: false) { index.positionByID[$0] != nil }
+            return
+        }
+        let (contentSource, offset) = source(position)
+        let isEditable = !index.isPinned(position) && contentSource.isEditable(at: offset)
+        state.doubleClick(.content(index.ids[position]), at: world, isEditable: isEditable) { index.positionByID[$0] != nil }
+    }
+
+    // MARK: - Interaction layer
+
+    /// Frames the interaction layer lays its contents out at, and the translation the
+    /// renderer applies. A drag keeps its start frames, so a drag frame changes only
+    /// the translation and no SwiftUI view; a resize lays out its content at the
+    /// override size.
+    private struct InteractionLayout {
+        let entries: [(id: ID, frame: CGRect)]
+        let bounds: CGRect
+        let translation: CGSize
+    }
+
+    private static func interactionLayout(_ mode: InteractionMachine<ID>.Mode, excluding excluded: Set<ID>) -> InteractionLayout? {
+        guard let layout = interactionLayout(mode) else { return nil }
+        guard !excluded.isEmpty else { return layout }
+        let entries = layout.entries.filter { !excluded.contains($0.id) }
+        guard !entries.isEmpty else { return nil }
+        return InteractionLayout(entries: entries, bounds: layout.bounds, translation: layout.translation)
+    }
+
+    private static func interactionLayout(_ mode: InteractionMachine<ID>.Mode) -> InteractionLayout? {
+        switch mode {
+        case .idle, .rectangle, .connect, .joint:
+            return nil
+        case .drag(let drag):
+            let bounds = drag.start.reduce(CGRect.null) { $0.union($1.frame) }
+            return InteractionLayout(entries: drag.start, bounds: bounds, translation: drag.translation)
+        case .resize(let resize):
+            return InteractionLayout(entries: [(resize.id, resize.frame)], bounds: resize.frame, translation: .zero)
+        }
+    }
+
+    // MARK: - Selection context
+
+    /// The selection as the app draws it or places controls with, in screen space.
+    private func selectionContext(
+        machine: InteractionMachine<ID>,
+        selection: Set<ID>,
+        editing: ID?,
+        visibleWorld: CGRect,
+        viewport: Viewport,
+        frames: [CGRect],
+        positionByID: [ID: Int],
+        offsets: [Int]
+    ) -> NoteSelectionContext<ID> {
+        let overrides = machine.overrides
+        var items: [NoteSelectionContext<ID>.Item] = []
+        for id in machine.highlighted(selection: selection) {
+            let frame = overrides[id] ?? positionByID[id].map { frames[$0] }
+            if let frame, RotatedFrame(frame, angle: angle(id)).bounds.intersects(visibleWorld) {
+                items.append(.init(id, viewport.worldToScreen(frame), rotation: angle(id)))
+            }
+        }
+        var handles: [CGPoint] = []
+        var rectangle: CGRect?
+        var ports: [CGPoint] = []
+        var draft: NoteSelectionContext<ID>.Draft?
+        let screen = CGAffineTransform(a: viewport.zoom, b: 0, c: 0, d: viewport.zoom, tx: viewport.offset.x, ty: viewport.offset.y)
+        var connectorItems: [NoteSelectionContext<ID>.Connector] = []
+        let jointOverrides = machine.jointOverrides
+        if !connectors.isEmpty {
+            // C-2: shapes only for highlighted connectors near the visible region (or
+            // following a drag, or rerouted), however many are selected.
+            let highlighted = machine.highlighted(selection: selection)
+            var nearby = connectors.positions(intersecting: visibleWorld, attachedTo: overrides.keys)
+            nearby += jointOverrides.keys.compactMap { connectors.positionByID[$0] }
+            let candidates: [Int] = highlighted.count < nearby.count
+                ? highlighted.compactMap { connectors.positionByID[$0] }
+                : Set(nearby).filter { highlighted.contains(connectors.records[$0].id) }
+            let visibleScreen = viewport.worldToScreen(visibleWorld)
+            for position in Set(candidates).sorted() {
+                let record = connectors.records[position]
+                guard let shape = connectorShape(record, overrides: overrides, joints: jointOverrides) else { continue }
+                let path = shape.line.applying(screen)
+                if path.boundingRect.intersects(visibleScreen) {
+                    connectorItems.append(.init(id: record.id, path: path))
+                }
+            }
+        }
+        var jointHandles: [CGPoint] = []
+        var jointInserts: [CGPoint] = []
+        let phase: NoteSelectionContext<ID>.Phase
+        switch machine.mode {
+        case .joint(let joint):
+            phase = .movingJoint
+            if let position = connectors.positionByID[joint.id],
+               let shape = connectorShape(connectors.records[position], overrides: overrides, joints: jointOverrides) {
+                jointHandles = shape.joints.map { viewport.worldToScreen($0) }
+            }
+        case .connect(let connect):
+            phase = .connecting
+            if let sourceFrame = liveFrame(connect.source.content, overrides: overrides) {
+                let targetFrame = connect.target.flatMap { liveFrame($0.content, overrides: overrides) }
+                let start = endPoint(connect.source, frame: sourceFrame, toward: connect.target.flatMap { target in targetFrame.map { endPoint(target, frame: $0, toward: nil).point } } ?? connect.current)
+                let end = connect.target.flatMap { target in targetFrame.map { endPoint(target, frame: $0, toward: start.point) } }
+                    ?? ConnectorGeometry.End(point: connect.current, direction: nil)
+                let shape = ConnectorGeometry.shape(from: start, to: end, style: NoteConnectorStyle(route: .curved, targetMark: .none))
+                draft = .init(
+                    path: shape.line.applying(screen),
+                    target: connect.target?.content,
+                    targetFrame: targetFrame.map { viewport.worldToScreen($0) },
+                    isAccepted: connect.accepted
+                )
+                if let target = connect.target, let targetFrame {
+                    ports = state.ports.ports(of: target.content, frame: targetFrame, angle: angle(target.content)).map { viewport.worldToScreen($0.point) }
+                }
+            }
+        case .rectangle(let selecting):
+            phase = .selectingRectangle
+            rectangle = viewport.worldToScreen(selecting.rect)
+        case .resize:
+            phase = .resizing
+            handles = resizableAffordance(selection: selection, editing: editing, frames: frames, positionByID: positionByID, offsets: offsets, viewport: viewport)
+                .map { content in NoteResizeHandle.corners.map { content.point(of: $0) } } ?? []
+        case .idle:
+            phase = .idle
+            handles = resizableAffordance(selection: selection, editing: editing, frames: frames, positionByID: positionByID, offsets: offsets, viewport: viewport)
+                .flatMap { content in content.isEdited ? nil : NoteResizeHandle.corners.map { content.point(of: $0) } } ?? []
+            if let (_, shape) = selectedConnectorShape(selection: selection) {
+                jointHandles = shape.joints.map { viewport.worldToScreen($0) }
+                jointInserts = shape.segmentMiddles.map { viewport.worldToScreen($0) }
+            }
+        case .drag:
+            phase = .dragging
+        }
+        _ = handles
+        // Stable order for drawers and accessories: data order.
+        items.sort { (positionByID[$0.id] ?? 0) < (positionByID[$1.id] ?? 0) }
+        return NoteSelectionContext(
+            phase: phase, items: items, handles: handles, handleSize: configuration.handleSize,
+            rectangle: rectangle, zoom: viewport.zoom,
+            connectors: connectorItems, ports: ports, draft: draft,
+            joints: jointHandles, jointInserts: jointInserts
+        )
+    }
+
+    /// The only selected content and its frame, when it is present and connectable.
+    private func connectableSelection(selection: Set<ID>) -> (ID, CGRect)? {
+        guard selection.count == 1, let id = selection.first, let position = index.positionByID[id] else { return nil }
+        let (contentSource, offset) = source(position)
+        guard contentSource.isConnectable(at: offset) else { return nil }
+        return (id, index.frames[position])
+    }
+
+    // MARK: - Connectors
+
+    /// The nearest handle (a port drawn by its content) of a connectable content within
+    /// the handle size of a screen point, front-most content first (K-1).
+    private func declaredPort(at screenPoint: CGPoint, world: CGPoint, viewport: Viewport) -> (ID, String)? {
+        let reach = configuration.handleSize / viewport.zoom
+        let probe = CGRect(x: world.x - reach, y: world.y - reach, width: reach * 2, height: reach * 2)
+        for position in index.positions(intersecting: probe).reversed() {
+            let id = index.ids[position]
+            guard id != state.editing else { continue }
+            let (contentSource, offset) = source(position)
+            guard contentSource.isConnectable(at: offset) else { continue }
+            let hit = state.ports.handles(of: id, frame: index.frames[position], angle: angle(id))
+                .map { (name: $0.name, distance: hypot($0.point.x - world.x, $0.point.y - world.y) * viewport.zoom) }
+                .filter { $0.distance <= configuration.handleSize }
+                .min { $0.distance < $1.distance }
+            if let hit { return (id, hit.name) }
+        }
+        return nil
+    }
+
+    /// The only selected connector and its shape, when it is present.
+    private func selectedConnectorShape(selection: Set<ID>) -> (ConnectorRecord<ID>, ConnectorGeometry.Shape)? {
+        guard selection.count == 1, let id = selection.first, let position = connectors.positionByID[id] else { return nil }
+        let record = connectors.records[position]
+        guard let shape = connectorShape(record, overrides: [:]) else { return nil }
+        return (record, shape)
+    }
+
+    private struct ConnectorDrawing {
+        var strokes: [RenderSnapshot.ConnectorStroke] = []
+        var fills: [RenderSnapshot.ConnectorFill] = []
+        var labels: [RenderSnapshot.ConnectorLabel] = []
+    }
+
+    private struct StrokeKey: Hashable {
+        let color: Color
+        let lineWidth: CGFloat
+        let dash: [CGFloat]
+        let dashSpeed: CGFloat
+    }
+
+    /// A content's frame as drawn: the interaction's override, or the app's frame.
+    private func liveFrame(_ id: ID, overrides: [ID: CGRect]) -> CGRect? {
+        overrides[id] ?? index.positionByID[id].map { index.frames[$0] }
+    }
+
+    /// A content's rotation in radians (Stage 3b RT-1).
+    private func angle(_ id: ID) -> CGFloat {
+        guard index.hasRotation, let position = index.positionByID[id] else { return 0 }
+        return index.rotation(position)
+    }
+
+    /// One end of a connector at a frame: its port, or the border toward `reference`.
+    private func endPoint(_ endpoint: NoteEndpoint<ID>, frame: CGRect, toward reference: CGPoint?) -> ConnectorGeometry.End {
+        let angle = angle(endpoint.content)
+        if let name = endpoint.port, let resolved = state.ports.resolve(endpoint.content, port: name, frame: frame, angle: angle) {
+            return ConnectorGeometry.End(point: resolved.point, direction: resolved.direction)
+        }
+        return ConnectorGeometry.border(of: RotatedFrame(frame, angle: angle), toward: reference ?? ConnectorGeometry.center(frame))
+    }
+
+    private func connectorShape(_ record: ConnectorRecord<ID>, overrides: [ID: CGRect], joints: [ID: [NoteJoint]] = [:]) -> ConnectorGeometry.Shape? {
+        let connection = record.connection
+        let routeJoints = joints[record.id] ?? connection.joints
+        guard let sourceFrame = liveFrame(connection.source.content, overrides: overrides),
+              let targetFrame = liveFrame(connection.target.content, overrides: overrides) else { return nil }
+        let registry = state.ports
+        let sourceAngle = angle(connection.source.content), targetAngle = angle(connection.target.content)
+        let (start, end) = ConnectorGeometry.ends(
+            source: (sourceFrame, connection.source.port),
+            target: (targetFrame, connection.target.port),
+            joints: routeJoints,
+            sourceAngle: sourceAngle,
+            targetAngle: targetAngle
+        ) { name, frame, isSource in
+            registry.resolve(isSource ? connection.source.content : connection.target.content, port: name, frame: frame,
+                             angle: isSource ? sourceAngle : targetAngle)
+        }
+        return ConnectorGeometry.shape(from: start, through: routeJoints, to: end, style: record.style)
+    }
+
+    /// Connectors near the visible region, plus those attached to contents being
+    /// dragged or resized, batched by stroke style (C-2).
+    private func connectorDrawing(visibleWorld: CGRect, overrides: [ID: CGRect], joints: [ID: [NoteJoint]]) -> ConnectorDrawing {
+        guard !connectors.isEmpty else { return ConnectorDrawing() }
+        var positions = connectors.positions(intersecting: visibleWorld, attachedTo: overrides.keys)
+        // Connectors whose joints move (a joint drag) may leave their indexed bounds.
+        if !joints.isEmpty {
+            positions = Array(Set(positions).union(joints.keys.compactMap { connectors.positionByID[$0] })).sorted()
+        }
+        var drawing = ConnectorDrawing()
+        var strokeIndex: [StrokeKey: Int] = [:]
+        var fillIndex: [Color: Int] = [:]
+        for position in positions {
+            let record = connectors.records[position]
+            guard let shape = connectorShape(record, overrides: overrides, joints: joints) else { continue }
+            let style = record.style
+            let key = StrokeKey(color: style.color, lineWidth: style.lineWidth, dash: style.dash, dashSpeed: style.dashSpeed)
+            if let at = strokeIndex[key] {
+                drawing.strokes[at] = RenderSnapshot.ConnectorStroke(
+                    path: Self.appending(shape.line, to: drawing.strokes[at].path),
+                    color: style.color, lineWidth: style.lineWidth, dash: style.dash, dashSpeed: style.dashSpeed
+                )
+            } else {
+                strokeIndex[key] = drawing.strokes.count
+                drawing.strokes.append(.init(
+                    path: shape.line, color: style.color, lineWidth: style.lineWidth, dash: style.dash, dashSpeed: style.dashSpeed
+                ))
+            }
+            if !shape.marks.isEmpty {
+                if let at = fillIndex[style.color] {
+                    drawing.fills[at] = .init(path: Self.appending(shape.marks, to: drawing.fills[at].path), color: style.color)
+                } else {
+                    fillIndex[style.color] = drawing.fills.count
+                    drawing.fills.append(.init(path: shape.marks, color: style.color))
+                }
+            }
+            if let label = style.label, !label.isEmpty {
+                drawing.labels.append(.init(text: label, point: shape.labelPoint, style: style))
+            }
+        }
+        return drawing
+    }
+
+    private static func appending(_ path: Path, to base: Path) -> Path {
+        var result = base
+        result.addPath(path)
+        return result
+    }
+
+    /// The front-most connector within the hit tolerance of a world point.
+    private func connector(at world: CGPoint, viewport: Viewport) -> ID? {
+        guard !connectors.isEmpty else { return nil }
+        let tolerance = Self.connectorHitTolerance / viewport.zoom
+        let probe = CGRect(x: world.x - tolerance, y: world.y - tolerance, width: tolerance * 2, height: tolerance * 2)
+        for position in connectors.positions(intersecting: probe).reversed() {
+            let record = connectors.records[position]
+            guard let shape = connectorShape(record, overrides: [:]) else { continue }
+            let hitArea = shape.line.strokedPath(StrokeStyle(lineWidth: tolerance * 2 + record.style.lineWidth, lineCap: .round, lineJoin: .round))
+            if hitArea.contains(world) { return record.id }
+        }
+        return nil
+    }
+
+    /// Connectors whose paths lie inside a world rectangle.
+    private func connectors(inside rect: CGRect) -> [ID] {
+        guard !connectors.isEmpty else { return [] }
+        return connectors.positions(intersecting: rect).compactMap { position in
+            let record = connectors.records[position]
+            guard let shape = connectorShape(record, overrides: [:]), rect.contains(shape.line.boundingRect) else { return nil }
+            return record.id
+        }
+    }
+
+    /// Screen distance within which a press hits a connector.
+    static var connectorHitTolerance: CGFloat { 6 }
+
+    /// Screen distance a press may move and still be a tap (T-1).
+    static var tapSlop: CGFloat { 3 }
+
+    /// The only selected content, its frame and rule, when it is present and resizable.
+    private func resizableSelection(
+        selection: Set<ID>,
+        frames: [CGRect],
+        positionByID: [ID: Int],
+        offsets: [Int]
+    ) -> (ID, CGRect, NoteResizeRule)? {
+        guard !configuration.isReadOnly, selection.count == 1, let id = selection.first, let position = positionByID[id],
+              !index.isPinned(position) else { return nil }
+        let rule = sources[index.sourceIndices[position]].resizeRule(at: offsets[position])
+        guard rule.isResizable else { return nil }
+        return (id, frames[position], rule)
+    }
+
+    // MARK: - Affordances (Stage 3i)
+
+    /// The only selected resizable content (edited or not) while idle, or the content
+    /// being resized (UI-2).
+    private func resizableAffordance(
+        selection: Set<ID>, editing: ID?, frames: [CGRect], positionByID: [ID: Int], offsets: [Int], viewport: Viewport
+    ) -> NoteAffordanceContext<ID>.Resizable? {
+        switch state.machine.mode {
+        case .resize(let resize):
+            return .init(id: resize.id, frame: viewport.worldToScreen(resize.frame), rotation: .radians(resize.angle), isEdited: false)
+        case .idle:
+            guard let (id, frame, _) = resizableSelection(selection: selection, frames: frames, positionByID: positionByID, offsets: offsets) else { return nil }
+            return .init(id: id, frame: viewport.worldToScreen(frame), rotation: .radians(angle(id)), isEdited: id == editing)
+        default:
+            return nil
+        }
+    }
+
+    private func affordanceContext(
+        selection context: NoteSelectionContext<ID>, editing: ID?, frames: [CGRect], positionByID: [ID: Int], offsets: [Int], viewport: Viewport
+    ) -> NoteAffordanceContext<ID> {
+        let selection = state.selection
+        var connector: NoteAffordanceContext<ID>.Connector?
+        var ports: [NoteAffordanceContext<ID>.Port] = []
+        switch state.machine.mode {
+        case .joint(let joint):
+            if let position = connectors.positionByID[joint.id] {
+                let record = connectors.records[position]
+                let live = connectorShape(record, overrides: [:], joints: state.machine.jointOverrides)
+                let before = connectorShape(record, overrides: [:], joints: [joint.id: joint.start])
+                connector = .init(
+                    id: joint.id,
+                    joints: live?.joints.map { viewport.worldToScreen($0) } ?? [],
+                    inserts: before?.segmentMiddles.map { viewport.worldToScreen($0) } ?? []
+                )
+            }
+        case .connect(let connect) where connect.owner == .pointer:
+            if let frame = liveFrame(connect.source.content, overrides: [:]) {
+                ports = state.ports.ports(of: connect.source.content, frame: frame, angle: angle(connect.source.content)).map {
+                    .init(endpoint: NoteEndpoint(connect.source.content, port: $0.name), point: viewport.worldToScreen($0.point))
+                }
+            }
+        case .idle:
+            if let (record, shape) = selectedConnectorShape(selection: selection) {
+                connector = .init(
+                    id: record.id,
+                    joints: shape.joints.map { viewport.worldToScreen($0) },
+                    inserts: shape.segmentMiddles.map { viewport.worldToScreen($0) }
+                )
+            }
+            if let (id, frame) = connectableSelection(selection: selection), id != editing {
+                ports = state.ports.ports(of: id, frame: frame, angle: angle(id)).map {
+                    .init(endpoint: NoteEndpoint(id, port: $0.name), point: viewport.worldToScreen($0.point))
+                }
+            }
+        default:
+            break
+        }
+        // UI-3: each action moves, ends and cancels only its own kind of interaction.
+        func interaction(_ owns: @escaping (InteractionMachine<ID>.Mode) -> Bool) -> NoteAffordanceInteraction {
+            NoteAffordanceInteraction(
+                update: { point in if owns(state.machine.mode) { movePointer(to: point, viewport: state.viewport) } },
+                end: { if owns(state.machine.mode) { releasePointer() } },
+                cancel: { if owns(state.machine.mode) { state.cancelPointerInteraction() } }
+            )
+        }
+        let resizing = interaction { if case .resize = $0 { true } else { false } }
+        let jointMoving = interaction { if case .joint = $0 { true } else { false } }
+        let connecting = interaction { if case .connect(let connect) = $0 { connect.owner == .pointer } else { false } }
+        return NoteAffordanceContext(
+            selection: context,
+            isEnabled: affordancesEnabled,
+            resizable: resizableAffordance(selection: selection, editing: editing, frames: frames, positionByID: positionByID, offsets: offsets, viewport: viewport),
+            connector: connector,
+            ports: ports,
+            handleSize: configuration.handleSize,
+            color: configuration.selectionColor,
+            resize: NoteResizeAction(beginHandler: { id, handle, point in beginResize(id, handle: handle, at: point) }, interaction: resizing),
+            joint: NoteJointAction(
+                beginHandler: { id, index, insert, point in beginJoint(id, index: index, insert: insert, at: point) },
+                removeHandler: { id, index in removeJoint(id, index: index) },
+                interaction: jointMoving
+            ),
+            connect: NoteConnectAction(beginHandler: { endpoint, point in beginConnect(from: endpoint, at: point) }, interaction: connecting)
+        )
+    }
+
+    /// Affordances work while the note is not read-only and content interaction is on
+    /// (RO-1, T-3).
+    private var affordancesEnabled: Bool {
+        !configuration.isReadOnly && configuration.allowsContentInteraction
+    }
+
+    /// Whether an affordance may begin an interaction now: enabled, idle, and no input
+    /// extension claims the input (N-INPUT-2).
+    private var mayBeginAffordance: Bool {
+        affordancesEnabled && !state.isInputClaimed && state.machine.mode == .idle
+    }
+
+    /// UI-3: a resize from an affordance; the content stops being edited first (E-3).
+    private func beginResize(_ id: ID, handle: NoteResizeHandle, at point: CGPoint) -> Bool {
+        guard mayBeginAffordance, let position = index.positionByID[id], !index.isPinned(position) else { return false }
+        let rule = sources[index.sourceIndices[position]].resizeRule(at: index.dataOffsets[position])
+        guard rule.isResizable else { return false }
+        if state.editing == id { _ = state.endEditing() }
+        state.pressHandle(
+            id, handle: handle, at: state.viewport.screenToWorld(point), frame: index.frames[position], rule: rule,
+            angle: angle(id), grid: configuration.snapGrid
+        )
+        return state.machine.isActive
+    }
+
+    /// UI-3: a joint drag from an affordance (J-2, J-3).
+    private func beginJoint(_ id: ID, index jointIndex: Int, insert: Bool, at point: CGPoint) -> Bool {
+        guard mayBeginAffordance, let position = connectors.positionByID[id] else { return false }
+        let joints = connectors.records[position].connection.joints
+        guard insert ? (0...joints.count).contains(jointIndex) : joints.indices.contains(jointIndex) else { return false }
+        state.pressJoint(id, index: jointIndex, insert: insert, at: state.viewport.screenToWorld(point), joints: joints)
+        return state.machine.isActive
+    }
+
+    /// UI-3: removes a joint (J-3). A joint press of the same click that has not moved is
+    /// dropped first, without an edit.
+    private func removeJoint(_ id: ID, index jointIndex: Int) -> Bool {
+        guard affordancesEnabled, !state.isInputClaimed, let position = connectors.positionByID[id] else { return false }
+        let joints = connectors.records[position].connection.joints
+        guard joints.indices.contains(jointIndex) else { return false }
+        let index = index
+        let connectors = connectors
+        state.removeJoint(id, index: jointIndex, joints: joints) { index.positionByID[$0] != nil || connectors.positionByID[$0] != nil }
+        return true
+    }
+
+    /// UI-3: the user's connection draft from an affordance (K-2, CN-2).
+    private func beginConnect(from endpoint: NoteEndpoint<ID>, at point: CGPoint) -> Bool {
+        guard mayBeginAffordance, index.positionByID[endpoint.content] != nil else { return false }
+        state.pressPort(
+            endpoint, at: state.viewport.screenToWorld(point),
+            isConnectable: targeting.isConnectable(endpoint.content), declared: true
+        )
+        return state.machine.isActive
+    }
+
+    // MARK: - Drag regions (T-5)
+
+    /// Contents whose drag region gets a handle: the edited one (its view takes input),
+    /// and the one being moved by its region.
+    private func dragRegionIDs(editing: ID?) -> [ID] {
+        var ids: [ID] = []
+        if let regionDrag { ids.append(regionDrag.id) }
+        if let editing, editing != regionDrag?.id, state.dragRegions.regions[editing] != nil { ids.append(editing) }
+        return ids
+    }
+
+    /// A transparent handle over a content's drag region, laid out and transformed like
+    /// the content's live view. It belongs to the note, not to the content, so it keeps
+    /// the drag when the content's live view goes away as editing ends (E-1, E-3 hold:
+    /// the drag ends editing first).
+    private func dragRegionHandle(id: ID, overrides: [ID: CGRect], viewport: Viewport) -> some View {
+        let frame = overrides[id] ?? index.positionByID[id].map { index.frames[$0] } ?? .zero
+        let region = regionDrag?.id == id ? regionDrag?.region ?? .zero : state.dragRegions.regions[id] ?? .zero
+        let screen = viewport.worldToScreen(frame)
+        return Color.clear
+            .contentShape(Rectangle())
+            .frame(width: region.width, height: region.height)
+            .offset(x: region.minX, y: region.minY)
+            .frame(width: frame.width, height: frame.height, alignment: .topLeading)
+            .rotationEffect(.radians(angle(id)))
+            .scaleEffect(viewport.zoom, anchor: .topLeading)
+            .offset(x: screen.minX, y: screen.minY)
+            .gesture(
+                DragGesture(minimumDistance: 1, coordinateSpace: .named(NoteSurfaceSpace.name))
+                    .updating($isRegionGestureActive) { _, active, _ in active = true }
+                    .onChanged { value in
+                        let current = state.viewport
+                        if regionDrag?.id != id {
+                            regionDrag = (id, region)
+                            state.endEditing()
+                            pressContentByRegion(id, at: current.screenToWorld(value.startLocation))
+                        }
+                        movePointer(to: value.location, viewport: current)
+                    }
+                    .onEnded { value in
+                        guard regionDrag?.id == id else { return }
+                        regionDrag = nil
+                        movePointer(to: value.location, viewport: state.viewport)
+                        releasePointer()
+                    }
+            )
+    }
+
+    /// A press on `id` from its drag region: the same rules as a press on the content
+    /// (L-2, G-2, SN-1).
+    private func pressContentByRegion(_ id: ID, at world: CGPoint) {
+        guard let position = index.positionByID[id] else { return }
+        let index = index
+        let connectors = connectors
+        let snap = configuration.snapGrid.map { InteractionMachine<ID>.Snap(grid: $0, origin: index.frames[position].origin) }
+        state.pressContent(
+            id, additive: false, at: world,
+            startsDrag: !index.isPinned(position),
+            framesInDataOrder: { requested in NoteHierarchy.moveSet(requested, index: index) },
+            hierarchy: { start in NoteHierarchy.hierarchy(start, index: index) },
+            snap: snap,
+            routesBetween: { moved in connectors.routes(between: moved) }
+        )
+    }
+
+    // MARK: - Connector accessories (T-6)
+
+    private func connectorAccessoryContexts(selection: Set<ID>, overrides: [ID: CGRect], viewport: Viewport) -> [NoteConnectorAccessoryContext<ID>] {
+        selection.compactMap { connectors.positionByID[$0] }.sorted().compactMap { position in
+            let record = connectors.records[position]
+            guard let shape = connectorShape(record, overrides: overrides) else { return nil }
+            return NoteConnectorAccessoryContext(id: record.id, point: viewport.worldToScreen(shape.labelPoint))
+        }
+    }
+
+    // MARK: - External drops (T-2)
+
+    /// What an external drag is over, as a press finds it.
+    private func target(at world: CGPoint, viewport: Viewport) -> NoteTarget<ID> {
+        if let position = index.topmostPosition(at: world) { return .content(index.ids[position]) }
+        if let id = connector(at: world, viewport: viewport) { return .connector(id) }
+        return .empty
+    }
+
+    private func dropDelegate(viewport: Viewport) -> NoteDropDelegate<ID>? {
+        guard let drop else { return nil }
+        let mirror = state.selectionMirror
+        return NoteDropDelegate(
+            types: drop.types,
+            handler: drop.handler,
+            locate: { location in
+                let world = viewport.screenToWorld(location)
+                return (target(at: world, viewport: viewport), world)
+            },
+            setTarget: { target in
+                if case .content(let id) = target { mirror.drop(over: id) } else { mirror.drop(over: nil) }
+            }
+        )
+    }
+
+    // MARK: - Pointer gesture
+
+    private func pointerGesture(viewport: Viewport) -> some Gesture {
+        DragGesture(minimumDistance: 0, coordinateSpace: .local)
+            .updating($isGestureActive) { _, active, _ in active = true }
+            .onChanged { value in
+                // An input extension owns the input (N-INPUT-2).
+                guard !state.isInputClaimed else { return }
+                // A two-finger pan or zoom owns this touch: it presses nothing, and its
+                // later moves and release reach an idle machine (N-TWO-4).
+                if state.isViewportGestureActive {
+                    isPointerDown = true
+                    return
+                }
+                if !isPointerDown {
+                    isPointerDown = true
+                    pressWasDoubleClick = false
+                    // T-3: with content interaction suspended a press acts on nothing.
+                    guard configuration.allowsContentInteraction else { return }
+                    press(at: value.startLocation, viewport: viewport)
+                    // The system decides what a double click is (interval and distance; on
+                    // iOS the host also requires the taps at one place, Stage 3g G-3): the
+                    // second press of one has count 2, which the host reports before or
+                    // after this press. A tap-count gesture would pair any two taps in
+                    // time, even at different places.
+                    let start = value.startLocation
+                    state.surfacePressed(at: start) {
+                        pressWasDoubleClick = true
+                        doubleClick(at: start, viewport: viewport)
+                    }
+                }
+                guard configuration.allowsContentInteraction else { return }
+                movePointer(to: value.location, viewport: viewport)
+            }
+            .onEnded { value in
+                guard isPointerDown else { return }
+                isPointerDown = false
+                guard configuration.allowsContentInteraction else { return }
+                // T-1: a press released without moving is a tap (unless it was the second
+                // press of a double click, reported as such).
+                let moved = hypot(value.translation.width, value.translation.height)
+                if moved < Self.tapSlop, !pressWasDoubleClick, !state.isViewportGestureActive, !state.isInputClaimed {
+                    let world = viewport.screenToWorld(value.startLocation)
+                    let target: NoteTap<ID>.Target = index.topmostPosition(at: world).map { .content(index.ids[$0]) }
+                        ?? connector(at: world, viewport: viewport).map { .connector($0) } ?? .empty
+                    state.tap(target, at: world)
+                }
+                movePointer(to: value.location, viewport: viewport)
+                releasePointer()
+            }
+    }
+
+    /// Releases the pointer interaction: commits it, dropping moved roots into the
+    /// container under them (G-3).
+    private func releasePointer() {
+        let index = index
+        let connectors = connectors
+        let moving = Set(state.machine.overrides.keys)
+        state.releasePointer(
+            isPresent: { index.positionByID[$0] != nil || connectors.positionByID[$0] != nil },
+            dropTarget: index.hasHierarchy || index.hasContainers
+                ? { root, frame in NoteHierarchy.dropTarget(root, frame: frame, moving: moving, index: index) }
+                : nil
+        )
+    }
+
+    private func press(at screenPoint: CGPoint, viewport: Viewport) {
+        let world = viewport.screenToWorld(screenPoint)
+        let additive = isAdditiveModifierDown
+        let frames = index.frames
+        let positionByID = index.positionByID
+
+        if !additive, let (id, name) = declaredPort(at: screenPoint, world: world, viewport: viewport) {
+            state.pressPort(NoteEndpoint(id, port: name), at: world, isConnectable: true, declared: true)
+            return
+        }
+        // CN-2: border and content start areas, selected or not.
+        if !additive, state.machine.mode == .idle,
+           let source = targeting.startArea(at: world, zoom: viewport.zoom, editing: state.editing) {
+            state.pressPort(source, at: world, isConnectable: true, declared: true)
+            return
+        }
+        if let position = index.topmostPosition(at: world) {
+            let ids = index.ids
+            let connectors = connectors
+            let index = index
+            let snap = configuration.snapGrid.map { InteractionMachine<ID>.Snap(grid: $0, origin: frames[position].origin) }
+            state.pressContent(
+                ids[position], additive: additive, at: world,
+                // L-2: a press on a pinned content selects it and moves nothing.
+                startsDrag: !index.isPinned(position),
+                framesInDataOrder: { requested in NoteHierarchy.moveSet(requested, index: index) },
+                hierarchy: { start in NoteHierarchy.hierarchy(start, index: index) },
+                snap: snap,
+                routesBetween: { moved in connectors.routes(between: moved) }
+            )
+        } else if let id = connector(at: world, viewport: viewport) {
+            state.pressConnector(id, additive: additive)
+        } else {
+            state.pressEmpty(additive: additive, at: world)
+        }
+    }
+
+    private func movePointer(to screenPoint: CGPoint, viewport: Viewport) {
+        let ids = index.ids
+        let targeting = targeting
+        state.movePointer(
+            to: viewport.screenToWorld(screenPoint),
+            contents: { rect in
+                Set(index.positions(meeting: rect).map { ids[$0] }).union(connectors(inside: rect))
+            },
+            connectTarget: { source, point in targeting.target(from: source, at: point, zoom: viewport.zoom) }
+        )
+    }
+
+    /// Where connection drafts start and end (Stage 3e CN-2).
+    private var targeting: ConnectionTargeting<ID> {
+        ConnectionTargeting(index: index, sources: sources, ports: state.ports, rule: connectionRule, handleSize: configuration.handleSize)
+    }
+
+    private var isAdditiveModifierDown: Bool {
+        #if os(macOS)
+        // The modifiers of the event that caused the press, not the keyboard's state when
+        // the gesture callback runs, which can differ.
+        let flags = NSApp?.currentEvent?.modifierFlags ?? NSEvent.modifierFlags
+        return flags.contains(.command) || flags.contains(.shift)
+        #else
+        // The modifiers of the touch's event, which the host's press observer records as
+        // the touch begins (Stage 3g G-4).
+        return state.pressIsAdditive
+        #endif
+    }
+}

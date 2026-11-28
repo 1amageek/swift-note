@@ -1,0 +1,86 @@
+import CoreGraphics
+import SwiftUI
+
+/// Everything the renderer needs for one pass, as plain values in world space. The
+/// renderer never reads main-actor state, so it can be built by a `nonisolated` factory.
+struct RenderSnapshot: Sendable {
+
+    /// A symbol to draw with its contents' frames for the placeholder fallback.
+    struct Layer: Sendable {
+        /// Tag of the symbol in the Canvas symbols.
+        let tag: Int
+        /// World-space point the symbol's top-left corner is drawn at.
+        let origin: CGPoint
+        /// Range in `layerFrames` of the layer's content frames as drawn, used as
+        /// placeholders if the symbol cannot be resolved yet in this pass.
+        let frames: Range<Int>
+    }
+
+    /// Connector lines with one stroke style, in world space.
+    struct ConnectorStroke: Sendable {
+        let path: Path
+        let color: Color
+        let lineWidth: CGFloat
+        let dash: [CGFloat]
+        /// World units per second the dash moves along the path (CN-5).
+        var dashSpeed: CGFloat = 0
+
+        /// Whether the stroke moves: a dash with a speed.
+        var isAnimated: Bool { dashSpeed != 0 && !dash.isEmpty }
+
+        /// The dash phase at `time` seconds: the pattern travels toward the path's end.
+        func dashPhase(at time: Double) -> CGFloat {
+            guard isAnimated else { return 0 }
+            // One period of the pattern (twice for an odd count, as dashes repeat).
+            let period = dash.reduce(0, +) * (dash.count.isMultiple(of: 2) ? 1 : 2)
+            guard period > 0 else { return 0 }
+            return -CGFloat((Double(dashSpeed) * time).truncatingRemainder(dividingBy: Double(period)))
+        }
+    }
+
+    struct ConnectorFill: Sendable {
+        let path: Path
+        let color: Color
+    }
+
+    struct ConnectorLabel: Sendable {
+        /// Largest box a label is laid out in, in world units.
+        static let maximumSize = CGSize(width: 240, height: 60)
+        let text: String
+        let point: CGPoint
+        let font: Font
+        let color: Color
+        let background: Color?
+
+        init(text: String, point: CGPoint, style: NoteConnectorStyle) {
+            self.text = text
+            self.point = point
+            font = style.labelFont
+            color = style.labelColor ?? style.color
+            background = style.labelBackground
+        }
+    }
+
+    let viewport: Viewport
+    /// World layers under the connectors and contents (N-LAYER-1).
+    var layersBelow: [NoteLayerDrawing] = []
+    /// World layers over the contents, under the decoration.
+    var layersAbove: [NoteLayerDrawing] = []
+    /// Connectors drawn below the contents (C-2): only those near the visible region.
+    let connectorStrokes: [ConnectorStroke]
+    let connectorFills: [ConnectorFill]
+    let connectorLabels: [ConnectorLabel]
+    /// Visible chunks in back-to-front (data) order.
+    let chunks: [Layer]
+    /// Contents being dragged or resized, drawn above the chunks.
+    let interaction: Layer?
+    /// World-space frames referenced by `chunks` and `interaction`.
+    let layerFrames: [RotatedFrame]
+    /// World-space frames of visible contents that are not admitted yet.
+    let placeholders: [RotatedFrame]
+    let placeholderColor: Color
+    /// Placeholder corner radius in screen points.
+    let placeholderCornerRadius: CGFloat
+    /// Draws the app's selection decoration in screen space, above the contents.
+    let decoration: (@Sendable (inout GraphicsContext) -> Void)?
+}

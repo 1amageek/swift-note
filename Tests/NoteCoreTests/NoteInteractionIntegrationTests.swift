@@ -1,0 +1,231 @@
+#if os(macOS)
+import AppKit
+import Observation
+import SwiftUI
+import Testing
+@testable import NoteCore
+
+/// Drives a real `Note` in a window with synthesized mouse events and checks what
+/// reaches the app: selection writes, edits and interaction events.
+extension WindowHostedTests {
+    @Suite("Note interaction (integration)")
+    @MainActor
+    struct NoteInteractionIntegrationTests {
+
+    struct Card: Identifiable, Hashable {
+        let id: String
+        var frame: CGRect
+    }
+
+    @MainActor
+    @Observable
+    final class Board {
+        var cards = [
+            Card(id: "a", frame: CGRect(x: 40, y: 40, width: 80, height: 60)),
+            Card(id: "b", frame: CGRect(x: 200, y: 40, width: 80, height: 60)),
+        ]
+        var selection: Set<String> = []
+        var edits: [NoteEdit<String>] = []
+        var events: [NoteInteractionEvent<String>] = []
+
+        func apply(_ edit: NoteEdit<String>) {
+            edits.append(edit)
+            if case .delete(let ids) = edit {
+                cards.removeAll { ids.contains($0.id) }
+                selection.subtract(ids)
+            }
+            for change in edit.changes {
+                if let index = cards.firstIndex(where: { $0.id == change.id }) {
+                    cards[index].frame = change.after
+                }
+            }
+        }
+    }
+
+    struct BoardView: View {
+        @Bindable var board: Board
+        var body: some View {
+            Note(selection: $board.selection) {
+                NoteContents(board.cards, frame: \.frame) { card in
+                    Text(card.id).frame(maxWidth: .infinity, maxHeight: .infinity).background(.gray.opacity(0.3))
+                }
+            }
+            .onNoteEdit { board.apply($0) }
+            .onNoteInteraction { board.events.append($0) }
+        }
+    }
+
+    static let size = CGSize(width: 400, height: 300)
+
+    /// Test host that accepts first mouse so synthesized clicks reach a window that is
+    /// not key (the test process is not the active app).
+    final class FirstMouseHostingView<V: View>: NSHostingView<V> {
+        override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    }
+
+    static func makeWindow(_ board: Board) -> NSWindow {
+        SurfaceHostingTesting.acceptsFirstMouse = true
+        let window = NSWindow(
+            contentRect: NSRect(origin: .zero, size: size),
+            styleMask: [.titled],
+            backing: .buffered,
+            defer: false
+        )
+        window.isReleasedWhenClosed = false
+        window.contentView = FirstMouseHostingView(rootView: BoardView(board: board))
+        window.orderFrontRegardless()
+        settle(window)
+        return window
+    }
+
+    static func settle(_ window: NSWindow) {
+        for _ in 0..<8 {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+            window.contentView?.layoutSubtreeIfNeeded()
+            window.displayIfNeeded()
+        }
+    }
+
+    /// Sends a mouse event at a point in the note's top-left-origin coordinates.
+    static func mouse(_ type: NSEvent.EventType, _ point: CGPoint, in window: NSWindow) {
+        let location = NSPoint(x: point.x, y: size.height - point.y)
+        guard let event = NSEvent.mouseEvent(
+            with: type, location: location, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+            windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1
+        ) else {
+            preconditionFailure("Could not create a mouse event")
+        }
+        // NSApplication.sendEvent sets `currentEvent`, whose modifiers the note reads.
+        NSApplication.shared.sendEvent(event)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+    }
+
+    static func drag(from start: CGPoint, to end: CGPoint, steps: Int = 8, in window: NSWindow) {
+        mouse(.leftMouseDown, start, in: window)
+        for step in 1...steps {
+            let t = CGFloat(step) / CGFloat(steps)
+            mouse(.leftMouseDragged, CGPoint(x: start.x + (end.x - start.x) * t, y: start.y + (end.y - start.y) * t), in: window)
+        }
+        mouse(.leftMouseUp, end, in: window)
+        settle(window)
+    }
+
+    @Test("A click selects the content and emits no edit", .timeLimit(.minutes(1)))
+    func clickSelects() {
+        let board = Board()
+        let window = Self.makeWindow(board)
+        defer { window.close() }
+        Self.mouse(.leftMouseDown, CGPoint(x: 60, y: 60), in: window)
+        Self.mouse(.leftMouseUp, CGPoint(x: 60, y: 60), in: window)
+        WindowHostedTests.waitUntil(in: window) { board.events.count == 2 }
+        #expect(board.selection == ["a"])
+        #expect(board.edits.isEmpty)
+        #expect(board.events == [.began(.drag(["a"])), .ended(.drag(["a"]), committed: true)])
+    }
+
+    @Test("A drag emits exactly one move edit with the app's frame as before", .timeLimit(.minutes(1)))
+    func dragMoves() {
+        let board = Board()
+        let window = Self.makeWindow(board)
+        defer { window.close() }
+        Self.drag(from: CGPoint(x: 60, y: 60), to: CGPoint(x: 90, y: 100), in: window)
+        WindowHostedTests.waitUntil(in: window) { !board.edits.isEmpty }
+        #expect(board.edits.count == 1)
+        guard case .move(let changes, _, _) = board.edits.first else { Issue.record("expected a move"); return }
+        #expect(changes.map(\.id) == ["a"])
+        #expect(changes.first?.before == CGRect(x: 40, y: 40, width: 80, height: 60))
+        #expect(changes.first?.after == CGRect(x: 70, y: 80, width: 80, height: 60))
+        #expect(board.cards[0].frame == CGRect(x: 70, y: 80, width: 80, height: 60))
+    }
+
+    @Test("Dragging the bottom-trailing handle of the selected content resizes it", .timeLimit(.minutes(1)))
+    func handleResizes() {
+        let board = Board()
+        board.selection = ["a"]
+        let window = Self.makeWindow(board)
+        defer { window.close() }
+        Self.drag(from: CGPoint(x: 120, y: 100), to: CGPoint(x: 150, y: 120), in: window)
+        WindowHostedTests.waitUntil(in: window) { !board.edits.isEmpty }
+        #expect(board.edits == [.resize(NoteFrameChange(
+            id: "a", before: CGRect(x: 40, y: 40, width: 80, height: 60), after: CGRect(x: 40, y: 40, width: 110, height: 80)
+        ))])
+    }
+
+    @Test("Dragging over empty space selects the contents under the rectangle", .timeLimit(.minutes(1)))
+    func rectangleSelects() {
+        let board = Board()
+        board.selection = ["a"]
+        let window = Self.makeWindow(board)
+        defer { window.close() }
+        Self.drag(from: CGPoint(x: 180, y: 10), to: CGPoint(x: 300, y: 200), in: window)
+        WindowHostedTests.waitUntil(in: window) { board.selection == ["b"] }
+        #expect(board.selection == ["b"])
+        #expect(board.edits.isEmpty)
+        #expect(board.events.last == .ended(.rectangleSelection, committed: true))
+    }
+
+    @Test("A click on empty space clears the selection", .timeLimit(.minutes(1)))
+    func clickEmptyClears() {
+        let board = Board()
+        board.selection = ["a", "b"]
+        let window = Self.makeWindow(board)
+        defer { window.close() }
+        Self.mouse(.leftMouseDown, CGPoint(x: 160, y: 250), in: window)
+        Self.mouse(.leftMouseUp, CGPoint(x: 160, y: 250), in: window)
+        WindowHostedTests.waitUntil(in: window) { board.selection.isEmpty }
+        #expect(board.selection.isEmpty)
+    }
+
+    /// Sends a key event to the window's first responder.
+    static func key(_ keyCode: UInt16, _ characters: String, in window: NSWindow) {
+        guard let event = NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+            windowNumber: window.windowNumber, context: nil, characters: characters,
+            charactersIgnoringModifiers: characters, isARepeat: false, keyCode: keyCode
+        ) else { preconditionFailure("Could not create a key event") }
+        window.sendEvent(event)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+    }
+
+    @Test("Click then Delete emits one delete edit; the app removes the content", .timeLimit(.minutes(1)))
+    func deleteKey() {
+        let board = Board()
+        let window = Self.makeWindow(board)
+        defer { window.close() }
+        Self.mouse(.leftMouseDown, CGPoint(x: 220, y: 60), in: window)
+        Self.mouse(.leftMouseUp, CGPoint(x: 220, y: 60), in: window)
+        WindowHostedTests.waitUntil(in: window) { board.selection == ["b"] }
+        Self.key(51, "\u{7F}", in: window)
+        WindowHostedTests.waitUntil(in: window) { !board.edits.isEmpty }
+        #expect(board.edits == [.delete(["b"])])
+        #expect(board.cards.map(\.id) == ["a"])
+    }
+
+    @Test("Overlapping contents: the later one in data order is in front and wins the click", .timeLimit(.minutes(1)))
+    func zOrderIsDataOrder() {
+        let board = Board()
+        board.cards = [
+            Card(id: "back", frame: CGRect(x: 40, y: 40, width: 120, height: 80)),
+            Card(id: "front", frame: CGRect(x: 100, y: 80, width: 120, height: 80)),
+        ]
+        let window = Self.makeWindow(board)
+        defer { window.close() }
+        let overlap = CGPoint(x: 130, y: 100)
+        Self.mouse(.leftMouseDown, overlap, in: window)
+        Self.mouse(.leftMouseUp, overlap, in: window)
+        WindowHostedTests.waitUntil(in: window) { !board.selection.isEmpty }
+        #expect(board.selection == ["front"])
+
+        // Bring "back" to front by reordering the app's data.
+        board.cards.reverse()
+        // The note re-indexes the new data on its next update; a click processed before
+        // that would be hit-tested against the old order. Give the update time under load.
+        WindowHostedTests.waitUntil(timeout: 0.5, in: window) { false }
+        Self.mouse(.leftMouseDown, overlap, in: window)
+        Self.mouse(.leftMouseUp, overlap, in: window)
+        WindowHostedTests.waitUntil(in: window) { board.selection == ["back"] }
+        #expect(board.selection == ["back"])
+    }
+}
+}
+#endif

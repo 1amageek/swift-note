@@ -1,0 +1,17 @@
+.DS_Store
+/.build
+/.swiftpm
+/Packages
+xcuserdata/
+DerivedData/
+*.xcodeproj
+
+# TLC output
+states/
+*.log
+
+# Standalone verification packages
+Verification/*/.build/
+
+# Device harness kept out of the repository
+Verification/InkLab/

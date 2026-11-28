@@ -1,0 +1,264 @@
+import SwiftUI
+
+/// The editing state of `NoteTextBox`: a platform text view with the TextKit 2 settings
+/// of `NoteTextLayout`, so text stays where the display drew it and Return inserts a line
+/// break. SwiftUI's `TextEditor` keeps a 5 pt line fragment padding, and a vertical
+/// `TextField` treats Return as submit on macOS.
+///
+/// Both platform views are created with `init(usingTextLayoutManager: true)`, so they use
+/// TextKit 2 explicitly; the code reads `textContainer` and `textLayoutManager`, never
+/// `layoutManager`. While typing, a fitting box requests the size the editor's
+/// `usageBoundsForTextContainer` reports, which Apple documents as the property views
+/// observe to trigger a resize.
+/// Keys a text editor reports to its owner before handling them itself: Escape, Tab,
+/// Shift-Tab and Return (Stage 3i UI-7).
+public enum NoteTextCommand: Sendable, Hashable {
+    case tab, backtab, newline, escape
+}
+
+#if os(macOS)
+import AppKit
+
+struct NoteTextEditor: NSViewRepresentable {
+
+    @Binding var text: String
+    let style: NoteTextStyle
+    /// Handles a command key; returns true when handled. Unhandled Escape ends editing.
+    var onCommand: (@MainActor (NoteTextCommand) -> Bool)? = nil
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(text: $text)
+    }
+
+    func makeNSView(context: Context) -> FocusingTextView {
+        let view = FocusingTextView(usingTextLayoutManager: true)
+        view.isRichText = false
+        view.importsGraphics = false
+        view.allowsUndo = true
+        view.drawsBackground = false
+        view.textContainerInset = .zero
+        view.isVerticallyResizable = false
+        view.isHorizontallyResizable = false
+        if let manager = view.textLayoutManager, let container = view.textContainer {
+            NoteTextLayout.configure(manager, container)
+        }
+        view.delegate = context.coordinator
+        view.string = text
+        return view
+    }
+
+    func updateNSView(_ view: FocusingTextView, context: Context) {
+        let coordinator = context.coordinator
+        coordinator.text = $text
+        coordinator.style = style
+        coordinator.fit = context.environment.noteFitContent
+        coordinator.endEditing = context.environment.noteEndEditing
+        coordinator.onCommand = onCommand
+        let environment = context.environment
+        let attributes = NoteTextLayout.attributes(
+            font: NoteTextLayout.platformFont(style.font, in: environment.fontResolutionContext),
+            color: NoteTextLayout.color(style.color, secondary: false, scheme: environment.colorScheme),
+            alignment: NoteTextLayout.alignment(style.alignment)
+        )
+        if view.string != text {
+            view.string = text
+        }
+        if let storage = view.textStorage, storage.length > 0,
+           (storage.attributes(at: 0, effectiveRange: nil) as NSDictionary) != (attributes as NSDictionary) {
+            storage.setAttributes(attributes, range: NSRange(location: 0, length: storage.length))
+        }
+        view.typingAttributes = attributes
+        if let container = view.textContainer {
+            container.widthTracksTextView = style.wraps
+            if !style.wraps {
+                container.containerSize = CGSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
+            }
+        }
+    }
+
+    @MainActor
+    final class Coordinator: NSObject, NSTextViewDelegate {
+        var text: Binding<String>
+        var style = NoteTextStyle(font: .body, color: nil, alignment: .leading, insets: EdgeInsets(), prompt: "", sizing: .fixed)
+        var fit: NoteFitAction?
+        var endEditing: NoteEndEditingAction?
+        var onCommand: (@MainActor (NoteTextCommand) -> Bool)?
+        init(text: Binding<String>) { self.text = text }
+
+        /// NSTextView maps Escape to `complete:` (and `cancelOperation:`); both end editing
+        /// unless the owner handles them. Tab, Shift-Tab and Return go to the owner first.
+        func textView(_ textView: NSTextView, doCommandBy selector: Selector) -> Bool {
+            let command: NoteTextCommand?
+            switch selector {
+            case #selector(NSResponder.cancelOperation(_:)), #selector(NSTextView.complete(_:)): command = .escape
+            case #selector(NSResponder.insertTab(_:)): command = .tab
+            case #selector(NSResponder.insertBacktab(_:)): command = .backtab
+            case #selector(NSResponder.insertNewline(_:)): command = .newline
+            default: command = nil
+            }
+            guard let command else { return false }
+            if let onCommand, onCommand(command) {
+                return true
+            }
+            if command == .escape, let endEditing {
+                endEditing()
+                return true
+            }
+            return false
+        }
+
+        func textDidChange(_ notification: Notification) {
+            guard let view = notification.object as? NSTextView else { return }
+            text.wrappedValue = view.string
+            requestFit(view)
+        }
+
+        private func requestFit(_ view: NSTextView) {
+            guard let fit, let manager = view.textLayoutManager else { return }
+            manager.ensureLayout(for: manager.documentRange)
+            let boxWidth = view.bounds.width + style.insets.leading + style.insets.trailing
+            if let size = style.fitSize(used: manager.usageBoundsForTextContainer.size, boxWidth: boxWidth) {
+                fit(size)
+            }
+        }
+    }
+
+    /// Takes keyboard focus when it joins a window, with the insertion point at the end.
+    final class FocusingTextView: NSTextView {
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            guard let window else { return }
+            window.makeFirstResponder(self)
+            setSelectedRange(NSRange(location: (string as NSString).length, length: 0))
+        }
+    }
+}
+#endif
+
+#if os(iOS)
+import UIKit
+
+/// Hardware-keyboard Escape, Tab, Shift-Tab and Return go to the owner first, as on macOS
+/// (Stage 3g G-5): Escape ends editing unless the owner handles it; unhandled Tab and
+/// Return insert their characters. Keys that confirm or cancel marked text (input
+/// methods) are left to the text system.
+struct NoteTextEditor: UIViewRepresentable {
+
+    @Binding var text: String
+    let style: NoteTextStyle
+    var onCommand: (@MainActor (NoteTextCommand) -> Bool)? = nil
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(text: $text)
+    }
+
+    func makeUIView(context: Context) -> FocusingTextView {
+        let view = FocusingTextView(usingTextLayoutManager: true)
+        view.backgroundColor = .clear
+        view.isScrollEnabled = false
+        view.textContainerInset = .zero
+        if let manager = view.textLayoutManager {
+            NoteTextLayout.configure(manager, view.textContainer)
+        }
+        view.delegate = context.coordinator
+        view.text = text
+        view.coordinator = context.coordinator
+        return view
+    }
+
+    func updateUIView(_ view: FocusingTextView, context: Context) {
+        let coordinator = context.coordinator
+        coordinator.text = $text
+        coordinator.style = style
+        coordinator.fit = context.environment.noteFitContent
+        coordinator.onCommand = onCommand
+        coordinator.endEditing = context.environment.noteEndEditing
+        let environment = context.environment
+        let attributes = NoteTextLayout.attributes(
+            font: NoteTextLayout.platformFont(style.font, in: environment.fontResolutionContext),
+            color: NoteTextLayout.color(style.color, secondary: false, scheme: environment.colorScheme),
+            alignment: NoteTextLayout.alignment(style.alignment)
+        )
+        if view.text != text {
+            view.text = text
+        }
+        let storage = view.textStorage
+        if storage.length > 0, (storage.attributes(at: 0, effectiveRange: nil) as NSDictionary) != (attributes as NSDictionary) {
+            storage.setAttributes(attributes, range: NSRange(location: 0, length: storage.length))
+        }
+        view.typingAttributes = attributes
+        view.textContainer.widthTracksTextView = style.wraps
+        if !style.wraps {
+            view.textContainer.size = CGSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
+        }
+    }
+
+    @MainActor
+    final class Coordinator: NSObject, UITextViewDelegate {
+        var text: Binding<String>
+        var style = NoteTextStyle(font: .body, color: nil, alignment: .leading, insets: EdgeInsets(), prompt: "", sizing: .fixed)
+        var fit: NoteFitAction?
+        var onCommand: (@MainActor (NoteTextCommand) -> Bool)?
+        var endEditing: NoteEndEditingAction?
+        init(text: Binding<String>) { self.text = text }
+
+        /// A key command: the owner first; Escape then ends editing, and Tab and Return
+        /// insert their characters.
+        func perform(_ command: NoteTextCommand, in view: UITextView) {
+            if let onCommand, onCommand(command) { return }
+            switch command {
+            case .escape: endEditing?()
+            case .tab: view.insertText("\t")
+            case .newline: view.insertText("\n")
+            case .backtab: break
+            }
+        }
+
+        func textViewDidChange(_ textView: UITextView) {
+            text.wrappedValue = textView.text
+            guard let fit, let manager = textView.textLayoutManager else { return }
+            manager.ensureLayout(for: manager.documentRange)
+            let boxWidth = textView.bounds.width + style.insets.leading + style.insets.trailing
+            if let size = style.fitSize(used: manager.usageBoundsForTextContainer.size, boxWidth: boxWidth) {
+                fit(size)
+            }
+        }
+    }
+
+    /// Takes keyboard focus when it joins a window, with the insertion point at the end.
+    final class FocusingTextView: UITextView {
+        weak var coordinator: Coordinator?
+
+        override var keyCommands: [UIKeyCommand]? {
+            // Marked text (an input method composing) takes its own Return, Tab and Escape.
+            guard markedTextRange == nil else { return super.keyCommands }
+            return (super.keyCommands ?? []) + Self.commands
+        }
+
+        static let commands: [UIKeyCommand] = [
+            command(UIKeyCommand.inputEscape, [], #selector(escapeKey)),
+            command("\t", [], #selector(tabKey)),
+            command("\t", .shift, #selector(backtabKey)),
+            command("\r", [], #selector(returnKey)),
+        ]
+
+        private static func command(_ input: String, _ flags: UIKeyModifierFlags, _ action: Selector) -> UIKeyCommand {
+            let command = UIKeyCommand(input: input, modifierFlags: flags, action: action)
+            command.wantsPriorityOverSystemBehavior = true
+            return command
+        }
+
+        @objc func escapeKey() { coordinator?.perform(.escape, in: self) }
+        @objc func tabKey() { coordinator?.perform(.tab, in: self) }
+        @objc func backtabKey() { coordinator?.perform(.backtab, in: self) }
+        @objc func returnKey() { coordinator?.perform(.newline, in: self) }
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            guard window != nil else { return }
+            becomeFirstResponder()
+            selectedRange = NSRange(location: (text as NSString).length, length: 0)
+        }
+    }
+}
+#endif

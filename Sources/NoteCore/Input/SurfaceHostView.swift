@@ -1,0 +1,205 @@
+#if os(iOS)
+import SwiftUI
+import UIKit
+
+/// iOS host view that turns two fingers into viewport input: they pan and zoom at once
+/// (Stage 2l).
+final class SurfaceHostView<Content: View>: UIView, UIGestureRecognizerDelegate {
+
+    var onPan: (@MainActor (CGSize) -> Void)?
+    var onZoom: (@MainActor (CGFloat, CGPoint) -> Void)?
+    /// A two-finger pan or zoom began (true) or ended (false).
+    var onViewportGesture: (@MainActor (Bool) -> Void)?
+    /// A press began: its tap count (2 for a double tap), its point, and whether Shift or
+    /// Command was held (Stage 3g G-3, G-4).
+    var onPress: (@MainActor (Int, CGPoint, Bool) -> Void)?
+    /// The Delete key (G-1); true when the note handled it.
+    var onDelete: (@MainActor () -> Bool)?
+    /// The Escape key outside text input (G-2); true when the note handled it.
+    var onEscape: (@MainActor () -> Bool)?
+    private let presses = PressObserver()
+    /// The last tap, for the double-tap distance (G-3).
+    private var lastTap: CGPoint?
+    let hosting: UIHostingController<Content>
+    /// Screen-space drawing of input extensions above the surface (N-INPUT-1); it takes
+    /// no touches.
+    let overlayView = UIView()
+    private var isEditing = false
+    private var twoFingers = TwoFingerTracker()
+    /// Whether the current gesture has had its first step (then the recognizers'
+    /// accumulated translation and scale are not caught up again).
+    private var gestureStarted = false
+    private var pan: UIPanGestureRecognizer?
+    private var pinch: UIPinchGestureRecognizer?
+
+    init(rootView: Content) {
+        hosting = UIHostingController(rootView: rootView)
+        super.init(frame: .zero)
+        hosting.view.backgroundColor = .clear
+        hosting.view.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(hosting.view)
+        NSLayoutConstraint.activate([
+            hosting.view.topAnchor.constraint(equalTo: topAnchor),
+            hosting.view.leadingAnchor.constraint(equalTo: leadingAnchor),
+            hosting.view.trailingAnchor.constraint(equalTo: trailingAnchor),
+            hosting.view.bottomAnchor.constraint(equalTo: bottomAnchor),
+        ])
+        overlayView.isUserInteractionEnabled = false
+        overlayView.backgroundColor = .clear
+        overlayView.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(overlayView)
+        NSLayoutConstraint.activate([
+            overlayView.topAnchor.constraint(equalTo: topAnchor),
+            overlayView.leadingAnchor.constraint(equalTo: leadingAnchor),
+            overlayView.trailingAnchor.constraint(equalTo: trailingAnchor),
+            overlayView.bottomAnchor.constraint(equalTo: bottomAnchor),
+        ])
+        let pan = UIPanGestureRecognizer(target: self, action: #selector(handleTwoFingers(_:)))
+        pan.minimumNumberOfTouches = 2
+        pan.maximumNumberOfTouches = 2
+        // Fingers only: a Pencil and a resting palm are not two fingers (N-TWO-5).
+        pan.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.direct.rawValue)]
+        pan.delegate = self
+        addGestureRecognizer(pan)
+        let pinch = UIPinchGestureRecognizer(target: self, action: #selector(handleTwoFingers(_:)))
+        pinch.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.direct.rawValue)]
+        pinch.delegate = self
+        addGestureRecognizer(pinch)
+        self.pan = pan
+        self.pinch = pinch
+        presses.delegate = self
+        presses.onBegan = { [weak self] touch, event in self?.pressBegan(touch, event) }
+        addGestureRecognizer(presses)
+    }
+
+    // MARK: - Presses and keys (Stage 3g)
+
+    /// Screen distance within which a second tap is a double tap (G-3): UIKit counts taps
+    /// in time; the note also requires them at one place, as macOS does for clicks.
+    static var doubleTapDistance: CGFloat { 44 }
+
+    private func pressBegan(_ touch: UITouch, _ event: UIEvent?) {
+        let point = touch.location(in: self)
+        let count = Self.tapCount(touch.tapCount, at: point, previous: lastTap)
+        lastTap = point
+        let flags = event?.modifierFlags ?? []
+        onPress?(count, point, flags.contains(.shift) || flags.contains(.command))
+        // Key commands are found from the first responder (G-1, G-2); a content's text
+        // input keeps it while the content is edited.
+        if !isEditing, !isFirstResponder { becomeFirstResponder() }
+    }
+
+    /// The tap count of a press: UIKit's count, reset to 1 when the press is farther than
+    /// `doubleTapDistance` from the previous tap.
+    static func tapCount(_ count: Int, at point: CGPoint, previous: CGPoint?) -> Int {
+        guard count > 1, let previous else { return 1 }
+        return hypot(point.x - previous.x, point.y - previous.y) <= doubleTapDistance ? count : 1
+    }
+
+    override var canBecomeFirstResponder: Bool { true }
+
+    override var keyCommands: [UIKeyCommand]? {
+        // While a content is edited, Delete belongs to its input; Escape still ends the
+        // editing of a content without a text view (a text view's own Escape is found
+        // first, from the first responder).
+        // Built per query (on key events only); a generic class has no stored statics.
+        let escape = Self.keyCommand(UIKeyCommand.inputEscape, #selector(escapeKey))
+        guard !isEditing else { return [escape] }
+        return [Self.keyCommand("\u{8}", #selector(deleteKey)), Self.keyCommand("\u{7F}", #selector(deleteKey)), escape]
+    }
+
+    private static func keyCommand(_ input: String, _ action: Selector) -> UIKeyCommand {
+        let command = UIKeyCommand(input: input, modifierFlags: [], action: action)
+        command.wantsPriorityOverSystemBehavior = true
+        return command
+    }
+
+    @objc func deleteKey() {
+        _ = onDelete?()
+    }
+
+    @objc func escapeKey() {
+        _ = onEscape?()
+    }
+
+    /// The viewport recognizers do not take a touch that lands in a view inside a content
+    /// that handles gestures itself, such as a scroll view or a map in an edited content
+    /// (G-6); the press observer sees every touch.
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+        guard gestureRecognizer === pan || gestureRecognizer === pinch else { return true }
+        return !Self.landsInGestureHandlingContent(touch.view, hosting: hosting.view)
+    }
+
+    /// Whether `view` is, or is inside, a view below the hosting view that has gesture
+    /// recognizers of its own (the hosting view's are SwiftUI's).
+    static func landsInGestureHandlingContent(_ view: UIView?, hosting: UIView?) -> Bool {
+        var current = view
+        while let candidate = current, candidate !== hosting {
+            if let recognizers = candidate.gestureRecognizers, !recognizers.isEmpty { return true }
+            current = candidate.superview
+        }
+        return false
+    }
+
+    /// The pan and the pinch recognize together: either starts the gesture (N-TWO-3).
+    /// They also recognize alongside the other recognizers of the surface: SwiftUI's
+    /// responder recognizer, which begins as the first finger lands, and an input
+    /// extension's (Ink's, when one finger draws). Either would otherwise keep the second
+    /// finger from ever starting them; the interaction the first finger started is
+    /// cancelled instead (N-TWO-4), and a drawing extension cancels its stroke itself.
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
+        // The press observer never recognizes; it only watches.
+        if gestureRecognizer === presses { return true }
+        let ours: [UIGestureRecognizer?] = [pan, pinch]
+        guard ours.contains(where: { $0 === gestureRecognizer }) else { return false }
+        guard let view = other.view else { return false }
+        return view.isDescendant(of: self)
+    }
+
+    /// Ends text editing inside this host when editing ends; the host then takes the
+    /// keys again (G-1, G-2).
+    func setEditing(_ editing: Bool) {
+        defer { isEditing = editing }
+        guard isEditing, !editing else { return }
+        endEditing(true)
+        if window != nil { becomeFirstResponder() }
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("SurfaceHostView is created in code only")
+    }
+
+    /// Both recognizers call this; the fingers' positions, not each recognizer's own
+    /// translation or scale, give one pan-then-zoom step (N-TWO-1, N-TWO-2).
+    @objc private func handleTwoFingers(_ gesture: UIGestureRecognizer) {
+        let active = [pan, pinch].compactMap { $0 }.first { recognizer in
+            (recognizer.state == .began || recognizer.state == .changed) && recognizer.numberOfTouches == 2
+        }
+        guard let active else {
+            twoFingers.reset()
+            let running = [pan, pinch].contains { $0?.state == .began || $0?.state == .changed }
+            if !running, gestureStarted {
+                gestureStarted = false
+                onViewportGesture?(false)
+            }
+            return
+        }
+        let a = active.location(ofTouch: 0, in: self), b = active.location(ofTouch: 1, in: self)
+        let next: TwoFingerTracker.Step?
+        if gestureStarted {
+            next = twoFingers.update(a, b)
+        } else {
+            gestureStarted = true
+            onViewportGesture?(true)
+            // Catch up what the fingers did before the recognizers' thresholds (N-TWO-2).
+            let translation = pan.map { $0.state == .began || $0.state == .changed ? $0.translation(in: self) : .zero } ?? .zero
+            let scale = pinch.map { $0.state == .began || $0.state == .changed ? $0.scale : 1 } ?? 1
+            next = twoFingers.begin(a, b, translation: CGSize(width: translation.x, height: translation.y), scale: scale)
+        }
+        guard let step = next else { return }
+        if step.pan != .zero { onPan?(step.pan) }
+        if step.zoom != 1 { onZoom?(step.zoom, step.anchor) }
+    }
+}
+#endif

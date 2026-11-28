@@ -1,0 +1,448 @@
+import Observation
+import SwiftUI
+
+/// Framework-owned state of one note surface that changes per frame: the live
+/// viewport, the admission pump and the pointer interaction. Only the surface view
+/// observes it; app-facing effects are applied here.
+@MainActor
+@Observable
+final class SurfaceState<ID: Hashable & Sendable> {
+
+    /// Quiet interval after the last viewport event before an interaction counts as
+    /// ended: longer than the gap between a trackpad's scroll events, short enough that
+    /// the binding follows soon after the user stops.
+    static var interactionIdleInterval: Duration { .milliseconds(120) }
+
+    /// Live viewport drawn by the surface.
+    private(set) var viewport = Viewport()
+    /// Bumped to request one more surface pass while admissions are pending.
+    private(set) var admissionTick = 0
+    /// Pointer interaction; read by the surface to draw overrides and decorations.
+    private(set) var machine = InteractionMachine<ID>()
+    /// The app's selection for content views (`isNoteSelected`).
+    let selectionMirror = SelectionMirror<ID>()
+    /// Ports declared by content views.
+    let ports = PortRegistry<ID>()
+    /// Live contents (LiveNode).
+    let live = LiveCoordinator()
+    /// Drag regions declared by content views (Stage 3d T-5).
+    let dragRegions = DragRegionRegistry<ID>()
+    /// True from a pan or zoom event until the interaction latch ends.
+    private(set) var isViewportMoving = false
+    /// An input extension owns the input (N-INPUT-2): no interaction starts and the
+    /// viewport stays still.
+    @ObservationIgnored private(set) var isInputClaimed = false
+    /// A two-finger pan or zoom is running (Stage 2l N-TWO-4): a pointer starts nothing.
+    @ObservationIgnored private(set) var isViewportGestureActive = false
+    /// Read-only (Stage 3b RO-1), set by `Note` from its configuration.
+    @ObservationIgnored var isReadOnly = false
+    /// The user may pan and zoom (Stage 3c V-6), set by `Note` from its configuration.
+    @ObservationIgnored var allowsPan = true
+    @ObservationIgnored var allowsZoom = true
+    /// The note's size in points, set by the surface (Stage 3c V-1).
+    @ObservationIgnored var surfaceSize: CGSize = .zero
+    /// The running viewport animation (Stage 3c V-3).
+    @ObservationIgnored private var viewportAnimation: Task<Void, Never>?
+
+    /// App binding written once when a viewport interaction ends.
+    @ObservationIgnored var viewportBinding: Binding<Viewport>?
+    /// App selection; written by taps and at the end of a rectangle selection.
+    @ObservationIgnored var selectionBinding: Binding<Set<ID>>?
+    /// App editing binding; written when a double click starts editing and when editing ends.
+    @ObservationIgnored var editingBinding: Binding<ID?>?
+    @ObservationIgnored var tapHandler: ((NoteTap<ID>) -> Void)?
+    /// The content-local point of the double click that started editing `editingStart.id`.
+    @ObservationIgnored private(set) var editingStart: (id: ID, point: CGPoint)?
+    @ObservationIgnored var editHandler: ((NoteEdit<ID>) -> Void)?
+    /// Whether Shift or Command was held at the last press the host reported (Stage 3g G-4).
+    @ObservationIgnored var pressIsAdditive = false
+    /// Connections the rule refused at the end of a draft (Stage 3e CN-4).
+    @ObservationIgnored var rejectionHandler: ((NoteConnection<ID>) -> Void)?
+    @ObservationIgnored var interactionHandler: ((NoteInteractionEvent<ID>) -> Void)?
+    @ObservationIgnored private var viewportEndTask: Task<Void, Never>?
+    /// The app's current frame of a content, set by `Note` from its index.
+    @ObservationIgnored var frameOf: (ID) -> CGRect? = { _ in nil }
+    /// The app's current rotation of a content in radians (Stage 3b RT-1).
+    @ObservationIgnored var angleOf: (ID) -> CGFloat = { _ in 0 }
+    /// The two halves of a press, the host's click count and the pointer gesture's press,
+    /// arrive in either order (AppKit does not order a view's `mouseDown` against SwiftUI's
+    /// gesture handling). Whichever arrives second pairs with the first.
+    @ObservationIgnored private var pendingHostPress: (point: CGPoint, time: TimeInterval, clickCount: Int)?
+    @ObservationIgnored private var pendingSurfacePress: (point: CGPoint, time: TimeInterval, doubleClick: @MainActor () -> Void)?
+    /// Last auto-resize emitted per content, so a declined request is not repeated.
+    /// The frame each was asked from and the frame asked for: a request is repeated only
+    /// after the app's frame changes.
+    @ObservationIgnored private var lastFit: [ID: (from: CGRect, to: CGRect)] = [:]
+
+    /// Tolerance below which a reported size counts as the current size.
+    static var fitTolerance: CGFloat { 0.5 }
+
+    /// A content reported the size it needs (F-1, F-2).
+    func reportFit(id: ID, size: CGSize) {
+        // RO-1: a read-only note emits no edit, also no auto-resize.
+        guard !isReadOnly else { return }
+        guard size.width.isFinite, size.height.isFinite, size.width > 0, size.height > 0,
+              let frame = frameOf(id) else { return }
+        // Contents of an active drag or resize are re-measured after it commits.
+        guard machine.overrides[id] == nil else { return }
+        // Differences within the tolerance are layout rounding (for example an editor
+        // measured under a zoom); such a dimension keeps the frame's value.
+        let widthChanged = abs(size.width - frame.width) >= Self.fitTolerance
+        let heightChanged = abs(size.height - frame.height) >= Self.fitTolerance
+        guard widthChanged || heightChanged else {
+            lastFit[id] = nil
+            return
+        }
+        let target = CGRect(
+            origin: frame.origin,
+            size: CGSize(width: widthChanged ? size.width : frame.width, height: heightChanged ? size.height : frame.height)
+        )
+        if let last = lastFit[id], last.from == frame, last.to == target { return }
+        lastFit[id] = (frame, target)
+        editHandler?(.autoResize(NoteFrameChange(id: id, before: frame, after: target)))
+    }
+
+
+    /// The host's click count of a press at `point` (surface space). A press the pointer
+    /// gesture never sees (one on a live editor) stays unpaired and is dropped by the
+    /// next press elsewhere or after the pairing window.
+    func recordPress(clickCount: Int, at point: CGPoint) {
+        let now = ProcessInfo.processInfo.systemUptime
+        if let surface = pendingSurfacePress, Self.samePress(surface.point, surface.time, point, now) {
+            pendingSurfacePress = nil
+            if clickCount == 2 { surface.doubleClick() }
+            return
+        }
+        pendingSurfacePress = nil
+        pendingHostPress = (point, now, clickCount)
+    }
+
+    /// The pointer gesture pressed the surface at `point`; `doubleClick` handles the press
+    /// as a double click if the host reports it as the second click of one.
+    func surfacePressed(at point: CGPoint, doubleClick: @escaping @MainActor () -> Void) {
+        let now = ProcessInfo.processInfo.systemUptime
+        if let host = pendingHostPress, Self.samePress(host.point, host.time, point, now) {
+            pendingHostPress = nil
+            if host.clickCount == 2 { doubleClick() }
+            return
+        }
+        pendingHostPress = nil
+        pendingSurfacePress = (point, now, doubleClick)
+    }
+
+    /// Both halves of one press are handled within one event dispatch at the same point;
+    /// the window only bounds how long an unpaired half can be mistaken for a later one.
+    private static func samePress(_ a: CGPoint, _ aTime: TimeInterval, _ b: CGPoint, _ bTime: TimeInterval) -> Bool {
+        abs(bTime - aTime) < 0.25 && abs(a.x - b.x) <= 1.5 && abs(a.y - b.y) <= 1.5
+    }
+
+    var selection: Set<ID> { selectionBinding?.wrappedValue ?? [] }
+    var editing: ID? { editingBinding?.wrappedValue ?? nil }
+
+    // MARK: - Viewport
+
+    /// A user pan (scroll, two fingers): stops a running animation where it is (V-3).
+    func pan(by delta: CGSize) {
+        guard !isInputClaimed, allowsPan else { return }
+        stopViewportAnimation()
+        viewport = viewport.panned(by: delta)
+        noteViewportInteraction()
+    }
+
+    /// A user zoom (magnify, pinch): stops a running animation where it is (V-3).
+    func zoom(by factor: CGFloat, anchor: CGPoint, limits: ClosedRange<CGFloat>) {
+        guard factor.isFinite, factor > 0, !isInputClaimed, allowsZoom else { return }
+        stopViewportAnimation()
+        viewport = viewport.zoomed(by: factor, anchor: anchor, limits: limits)
+        noteViewportInteraction()
+    }
+
+    /// A command from the app (V-1, V-3): at once, or animated from the current viewport.
+    /// It replaces a running animation.
+    func moveViewport(to target: Viewport, animation: NoteViewportAnimation?) {
+        stopViewportAnimation()
+        guard let animation, animation.duration > 0, target != viewport else {
+            if target != viewport {
+                viewport = target
+                noteViewportInteraction()
+            }
+            return
+        }
+        let start = viewport
+        let began = ContinuousClock.now
+        noteViewportInteraction()
+        viewportAnimation = Task { [weak self] in
+            while true {
+                do { try await Task.sleep(for: .milliseconds(8)) } catch { return }
+                guard let self, !Task.isCancelled else { return }
+                let elapsed = ContinuousClock.now - began
+                let seconds = Double(elapsed.components.seconds) + Double(elapsed.components.attoseconds) / 1e18
+                let progress = animation.progress(at: seconds)
+                self.viewport = NoteViewportAnimation.interpolate(start, target, progress: progress)
+                self.noteViewportInteraction()
+                if progress >= 1 {
+                    self.viewportAnimation = nil
+                    return
+                }
+            }
+        }
+    }
+
+    private func stopViewportAnimation() {
+        viewportAnimation?.cancel()
+        viewportAnimation = nil
+    }
+
+    /// Adopts a viewport supplied by the app. Returns false, without changing
+    /// anything, when the viewport is invalid.
+    @discardableResult
+    func adopt(_ external: Viewport, limits: ClosedRange<CGFloat>) -> Bool {
+        guard external.isValid else { return false }
+        var clamped = external
+        clamped.zoom = min(max(external.zoom, limits.lowerBound), limits.upperBound)
+        if clamped != viewport {
+            // The app set its binding: that replaces a running animation (V-3).
+            stopViewportAnimation()
+            viewport = clamped
+        }
+        return true
+    }
+
+    func requestAdmissionPass() {
+        admissionTick &+= 1
+    }
+
+    // MARK: - Pointer interaction
+
+    func pressContent(
+        _ id: ID,
+        additive: Bool,
+        at point: CGPoint,
+        startsDrag: Bool = true,
+        framesInDataOrder: (Set<ID>) -> [(id: ID, frame: CGRect)],
+        hierarchy: ([(id: ID, frame: CGRect)]) -> InteractionMachine<ID>.Hierarchy = { start in .init(roots: start.map(\.id)) },
+        snap: InteractionMachine<ID>.Snap? = nil,
+        routesBetween: (Set<ID>) -> [InteractionMachine<ID>.Route] = { _ in [] }
+    ) {
+        apply(machine.pressContent(
+            id, additive: additive, at: point, selection: selection, editing: editing,
+            startsDrag: startsDrag && !isReadOnly,
+            framesInDataOrder: framesInDataOrder, hierarchy: hierarchy, snap: snap, routesBetween: routesBetween
+        ))
+    }
+
+    func pressHandle(_ id: ID, handle: ResizeHandle, at point: CGPoint, frame: CGRect, rule: NoteResizeRule, angle: CGFloat = 0, grid: CGFloat? = nil) {
+        guard !isReadOnly else { return }
+        apply(machine.pressHandle(id, handle: handle, at: point, frame: frame, rule: rule, editing: editing, angle: angle, grid: grid))
+    }
+
+    func pressEmpty(additive: Bool, at point: CGPoint) {
+        apply(machine.pressEmpty(additive: additive, at: point, editing: editing))
+    }
+
+    func pressPort(_ source: NoteEndpoint<ID>, at point: CGPoint, isConnectable: Bool, declared: Bool = false) {
+        guard !isReadOnly else { return }
+        apply(machine.pressPort(source, at: point, isConnectable: isConnectable, declared: declared, selection: selection, editing: editing))
+    }
+
+    // MARK: - App-driven connection drafts (Stage 3e CN-3)
+
+    func beginConnection(_ source: NoteEndpoint<ID>, at point: CGPoint, isConnectable: Bool) -> Bool {
+        guard !isReadOnly else { return false }
+        apply(machine.beginConnection(source, at: point, isConnectable: isConnectable, editing: editing))
+        return machine.isAppConnection
+    }
+
+    func moveConnection(to point: CGPoint, connectTarget: (NoteEndpoint<ID>, CGPoint) -> InteractionMachine<ID>.ConnectTarget?) -> Bool {
+        machine.moveConnection(to: point, connectTarget: connectTarget)
+    }
+
+    func endConnection(isPresent: (ID) -> Bool) -> Bool {
+        guard let effects = machine.endConnection(isPresent: isPresent) else { return false }
+        apply(effects)
+        return true
+    }
+
+    func cancelConnection() -> Bool {
+        guard machine.isAppConnection else { return false }
+        cancelInteraction()
+        return true
+    }
+
+    func pressConnector(_ id: ID, additive: Bool) {
+        apply(machine.pressConnector(id, additive: additive, selection: selection, editing: editing))
+    }
+
+    func movePointer(
+        to point: CGPoint,
+        contents: (CGRect) -> Set<ID>,
+        connectTarget: (NoteEndpoint<ID>, CGPoint) -> InteractionMachine<ID>.ConnectTarget?
+    ) {
+        machine.move(to: point, contents: contents, connectTarget: connectTarget)
+    }
+
+    func releasePointer(isPresent: (ID) -> Bool, dropTarget: ((ID, CGRect) -> ID?)? = nil) {
+        apply(machine.release(selection: selection, isPresent: isPresent, dropTarget: dropTarget))
+    }
+
+    /// Double click: reported to the app; an editable content starts being edited.
+    ///
+    /// The second click is also a press of the pointer gesture, and SwiftUI may end the
+    /// double-click gesture before that press is released. A press that has not moved is
+    /// released here first, so the result does not depend on the order; the later
+    /// release of the pointer gesture then finds the machine idle.
+    func doubleClick(_ target: NoteTap<ID>.Target, at world: CGPoint, isEditable: Bool, isPresent: (ID) -> Bool) {
+        if machine.isUnmovedDrag {
+            apply(machine.release(selection: selection, isPresent: isPresent))
+        }
+        if case .content(let id) = target {
+            let effects = machine.doubleClick(id, isEditable: isEditable && !isReadOnly, selection: selection, editing: editing)
+            if effects.contains(.setEditing(id)), let frame = frameOf(id) {
+                // In the content's own (unrotated) space.
+                let local = RotatedFrame(frame, angle: angleOf(id)).toLocal(world)
+                editingStart = (id, CGPoint(x: local.x - frame.minX, y: local.y - frame.minY))
+            }
+            apply(effects)
+        }
+        tapHandler?(NoteTap(target: target, location: world, count: 2))
+    }
+
+    /// A press released without moving (Stage 3d T-1).
+    func tap(_ target: NoteTap<ID>.Target, at world: CGPoint) {
+        tapHandler?(NoteTap(target: target, location: world, count: 1))
+    }
+
+    /// Delete key on the surface. Returns true when it produced an edit.
+    @discardableResult
+    func deleteSelection(presentInDataOrder: (Set<ID>) -> [ID]) -> Bool {
+        guard !isReadOnly else { return false }
+        let effects = machine.deleteSelection(selection: selection, editing: editing, presentInDataOrder: presentInDataOrder)
+        apply(effects)
+        return !effects.isEmpty
+    }
+
+    /// Escape while editing. Returns whether editing ended.
+    @discardableResult
+    func endEditing() -> Bool {
+        guard editing != nil else { return false }
+        editingBinding?.wrappedValue = nil
+        return true
+    }
+
+    func editingChanged(to editing: ID?) {
+        if editingStart?.id != editing {
+            editingStart = nil
+        }
+        apply(machine.editingChanged(to: editing))
+    }
+
+    func cancelInteraction() {
+        apply(machine.cancel())
+    }
+
+    /// Cancels an interaction the pointer started; the app's draft is not the pointer's
+    /// (Stage 3e CN-3).
+    func cancelPointerInteraction() {
+        guard !machine.isAppConnection else { return }
+        cancelInteraction()
+    }
+
+    /// An input extension claimed or released the input (N-INPUT-2). A claim cancels the
+    /// running interaction without an edit (S-5).
+    func setInputClaimed(_ claimed: Bool) {
+        isInputClaimed = claimed
+        // A claim takes the pointer's input; the app's draft is not pointer input (CN-3),
+        // so a Pencil stroke can drive one.
+        if claimed { cancelPointerInteraction() }
+    }
+
+    /// A two-finger viewport gesture began or ended. Beginning cancels the interaction the
+    /// first finger started, without an edit (N-TWO-4).
+    func setViewportGesture(_ active: Bool) {
+        isViewportGestureActive = active
+        if active { cancelPointerInteraction() }
+    }
+
+    func appDataChanged(
+        frame: (ID) -> CGRect?, joints: (ID) -> [NoteJoint]? = { _ in nil },
+        hierarchy: InteractionMachine<ID>.HierarchyProbe? = nil
+    ) {
+        apply(machine.appDataChanged(frame: frame, joints: joints, hierarchy: hierarchy))
+    }
+
+    func pressJoint(_ id: ID, index: Int, insert: Bool, at point: CGPoint, joints: [NoteJoint]) {
+        guard !isReadOnly else { return }
+        apply(machine.pressJoint(id, index: index, insert: insert, at: point, joints: joints, editing: editing))
+    }
+
+    /// Double click on a joint handle: a press that has not moved is released first (as
+    /// for contents), then the joint is removed with one edit.
+    func removeJoint(_ id: ID, index: Int, joints: [NoteJoint], isPresent: (ID) -> Bool) {
+        guard !isReadOnly else { return }
+        if machine.isUnmovedDrag {
+            apply(machine.release(selection: selection, isPresent: isPresent))
+        }
+        apply(machine.removeJoint(id, index: index, joints: joints))
+    }
+
+    /// Cancels pending work and any active interaction. Called when the surface disappears.
+    func shutdown() {
+        stopViewportAnimation()
+        viewportEndTask?.cancel()
+        viewportEndTask = nil
+        // The cancelled task would have ended the viewport interaction; a surface that
+        // appears again must not defer poster writes forever (L-5). The motion ends
+        // without writing the binding (Stage 3f D-2: it may be another document's now).
+        if isViewportMoving {
+            isViewportMoving = false
+            interactionHandler?(.ended(.viewport, committed: false))
+        }
+        cancelInteraction()
+    }
+
+    private func apply(_ effects: [InteractionMachine<ID>.Effect]) {
+        for effect in effects {
+            switch effect {
+            case .select(let ids):
+                selectionBinding?.wrappedValue = ids
+            case .setEditing(let id):
+                editingBinding?.wrappedValue = id
+            case .edit(let edit):
+                editHandler?(edit)
+            case .event(let event):
+                interactionHandler?(event)
+            case .reject(let connection):
+                rejectionHandler?(connection)
+            }
+        }
+    }
+
+    private func noteViewportInteraction() {
+        if !isViewportMoving {
+            isViewportMoving = true
+            interactionHandler?(.began(.viewport))
+        }
+        viewportEndTask?.cancel()
+        viewportEndTask = Task { [weak self] in
+            do {
+                try await Task.sleep(for: Self.interactionIdleInterval)
+            } catch {
+                return
+            }
+            // A latch whose sleep ended while the main actor was busy can be re-armed (and
+            // cancelled) before it runs; the newer latch owns the motion's end (V-5).
+            guard !Task.isCancelled else { return }
+            self?.endViewportInteraction()
+        }
+    }
+
+    private func endViewportInteraction() {
+        viewportEndTask = nil
+        // A running animation keeps the motion going (V-5).
+        guard viewportAnimation == nil else { return }
+        isViewportMoving = false
+        interactionHandler?(.ended(.viewport, committed: true))
+        guard let viewportBinding, viewportBinding.wrappedValue != viewport else { return }
+        viewportBinding.wrappedValue = viewport
+    }
+}

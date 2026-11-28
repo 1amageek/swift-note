@@ -1,0 +1,267 @@
+# swift-note
+
+A canvas for SwiftUI notes and diagrams on iOS 26+ and macOS 26+: any SwiftUI view as a
+content, connectors between contents, Apple Pencil ink, and tables — drawn through one
+`Canvas`, with the app owning all data.
+
+| Module | What it provides |
+|---|---|
+| `NoteCore` | The note: contents, connectors, selection, editing, resize, rotation, groups, lock, viewport, live views, tables, documents, snapshots |
+| `NoteFlow` | Directed-graph rules, flow ports and pluggable layouts on top of NoteCore |
+| `NoteInk` | Apple Pencil and pointer drawing, three erasers, tiled rendering |
+| `SwiftNote` | Re-exports the three modules |
+
+## Design
+
+- **The app owns the data.** Frames, connections, strokes and table contents live in the
+  app's model. The note reports every user change as one edit (`NoteEdit`, `InkEdit`) for
+  the app to apply and register for undo; it never writes the data itself.
+- **NoteCore owns capabilities; the app owns the UI.** Resizing, joint editing,
+  connection drafts and table editing are actions on public contexts. NoteCore ships a
+  default UI built on the same contexts, and the app can replace any of it: which
+  handles exist, where, their hit areas, gestures and look.
+- **Contents are any SwiftUI view.** They are drawn as `Canvas` symbols, admitted only
+  near the visible region, so panning and zooming stay within frame budgets with tens of
+  thousands of contents. Views that need to be live (maps, web views, video) use
+  `LiveNode`: a live view while used, a poster image otherwise.
+
+## Installation
+
+```swift
+// Package.swift
+dependencies: [
+    .package(url: "https://github.com/1amageek/swift-note.git", branch: "main"),
+],
+targets: [
+    .target(name: "App", dependencies: [.product(name: "SwiftNote", package: "swift-note")]),
+]
+```
+
+## Usage
+
+### Contents and connectors
+
+```swift
+import SwiftNote
+
+struct Card: Identifiable { let id: String; var frame: CGRect; var title: String }
+struct Link: Identifiable { let id: String; var connection: NoteConnection<String> }
+
+struct BoardView: View {
+    @State private var cards: [Card] = []
+    @State private var links: [Link] = []
+    @State private var selection: Set<String> = []
+    @State private var editing: String?
+
+    var body: some View {
+        Note(selection: $selection, editing: $editing) {
+            NoteContents(cards, frame: \.frame) { card in
+                Text(card.title).frame(maxWidth: .infinity, maxHeight: .infinity).background(.yellow)
+            }
+            .editable { _ in true }
+            .connectable { _ in true }
+            NoteConnectors(links, connection: \.connection)
+        }
+        .onNoteEdit { edit in apply(edit) }
+    }
+
+    private func apply(_ edit: NoteEdit<String>) {
+        switch edit {
+        case .move(let changes, _, _), .arrange(let changes, _):
+            for change in changes { cards.firstIndex { $0.id == change.id }.map { cards[$0].frame = change.after } }
+        case .resize(let change), .autoResize(let change):
+            cards.firstIndex { $0.id == change.id }.map { cards[$0].frame = change.after }
+        case .delete(let ids):
+            cards.removeAll { ids.contains($0.id) }
+        case .connect(let connection):
+            links.append(Link(id: UUID().uuidString, connection: connection))
+        case .reroute(let change):
+            links.firstIndex { $0.id == change.id }.map { links[$0].connection.joints = change.after }
+        }
+    }
+}
+```
+
+A collection declares per-content behavior: `.editable`, `.resizeRule`,
+`.connectable(start:target:)`, `.rotation(\.angle)`, `.parent(\.parentID)` and
+`.container`, `.locked`, `.live`, `.loading`, `.takesPencil`. Several `NoteContents`
+collections of different types can sit in one note, in drawing order.
+
+### Editing state, taps and drops
+
+- **Editing**: a double click (or double tap) on an editable content starts editing it. The
+  edited content's view reads `isNoteEditing` and takes input; `NoteTextBox` is a text
+  content ready for this.
+- **Taps**: `onNoteTap` reports taps on contents, connectors and empty space with their
+  count.
+- **Drops**: `onNoteDrop(of:perform:)` reports external drops by phase.
+- **What a content view can read**: `isNoteSelected`, `isNoteHovered` and
+  `isNoteDropTarget`.
+- **Dragging an edited content**: `noteDragRegion()` marks a part of its view, such as a
+  header, that moves it.
+
+### Replacing the UI
+
+```swift
+Note { ... }
+    // Outlines and the selection rectangle, drawn in the same pass as the contents.
+    .noteSelectionDecoration { context, selection in
+        NoteSelectionDecoration.drawStandard(in: &context, selection, color: .orange)
+    }
+    // Handles, joints and ports: here a single grip inside the bottom-trailing corner,
+    // with the standard joints and ports kept.
+    .noteAffordances { context in
+        ZStack(alignment: .topLeading) {
+            if context.isEnabled, let content = context.resizable, !content.isEdited {
+                Circle().fill(.blue).frame(width: 14, height: 14)
+                    .position(content.point(of: .bottomTrailing, inset: 10))
+                    .noteAffordanceDrag { point in
+                        context.resize.begin(content.id, handle: .bottomTrailing, at: point)
+                    } update: { context.resize.update(to: $0) } end: { context.resize.end() } cancel: { context.resize.cancel() }
+            }
+            NoteStandardAffordances(context, parts: [.joints, .ports])
+        }
+    }
+    // Controls near the selection, at a selected connector, or fixed on screen.
+    .noteSelectionAccessory { selection in /* a toolbar */ }
+    .noteConnectorAccessory { connector in /* buttons */ }
+    .noteOverlay(alignment: .bottomTrailing) { /* a minimap */ }
+```
+
+NoteCore hit-tests no affordance itself: what the affordance layer does not offer, the
+user cannot do. The actions still apply the content's rule, lock, rotation, snapping and
+read-only mode, and each gesture ends in one edit.
+
+### Tables
+
+```swift
+NoteContents(tables, frame: \.frame) { item in
+    NoteTable(content: Bindable(item).table)    // the standard, Keynote-like editing UI
+}
+.editable { _ in true }
+.resizeRule { _ in .fixed }
+```
+
+While a table is edited, one focused cell is edited at a time. The standard UI shows:
+
+- a focus ring;
+- column names and row numbers around the table;
+- − / + buttons that remove or add columns and rows;
+- drag targets on the borders.
+
+Replace the UI, the keys and the focus with
+`NoteTable(content:font:style:focus:commands:editingUI:)`. Its `NoteTableEditingContext`
+gives the layout, the focused cell's editor, the focus moves, the column and row sizes,
+row and column insertion and removal, and the names (`A`, `B`, … / `1`, `2`, …).
+
+### Viewport
+
+```swift
+@State private var viewport = NoteViewportController<String>()
+
+Note { ... }.noteViewportController(viewport)
+
+viewport.fit(padding: 40, animation: .easeInOut(duration: 0.3))
+viewport.center(on: "card-1", zoom: 1.5)
+```
+
+- **User input**: two fingers (iOS), or scroll and magnify (macOS), pan and zoom.
+- **Switches**: `allowsPan` and `allowsZoom` in `NoteConfiguration` turn off the user's
+  pan and zoom.
+- **Writing back**: the live viewport goes back to the app's binding once, when a motion
+  ends.
+
+### Connections and Flow
+
+Connections follow these rules:
+
+- **Starting a drag**: from a selected content's ports, from a content's declared
+  handles, or from its border or whole area (`.connectable(start:target:)`).
+- **The rule**: `noteConnectionRule` decides each connection; `onNoteConnectionRejected`
+  reports refused ones.
+- **App-driven drafts**: a `NoteConnectionController` lets the app drive a draft, for
+  example from a Pencil stroke.
+- **Geometry**: `NoteConnectorGeometry` gives the exact geometry the note draws.
+
+```swift
+import NoteFlow
+
+NodeView(node).flowPorts([.input(), .output()])            // ports drawn and declared as handles
+
+Note { ... }
+    .flowConnectionRule(FlowConnectionRule(maximumPerInput: 1), connections: edges.map(\.connection)) { endpoint in
+        endpoint.port == "in" ? .input : endpoint.port == "out" ? .output : nil
+    }
+
+// A pluggable layout applied as one undoable edit.
+if let edit = try FlowGraph(nodes: nodes, connectors: connectors).arrangement(by: MyLayout()) {
+    apply(edit)
+}
+```
+
+### Ink
+
+```swift
+@State private var ink = InkLayer()
+
+Note { ... }
+    .noteInk(ink, strokes: model.strokes) { edit in model.apply(edit) }
+
+ink.input = .draw(.pen(.black, width: 3))      // or .marker(), .erase(.vector()), .erase(.bitmap())
+ink.allowsPointerDrawing = true                // draw with the mouse or trackpad too
+```
+
+Apple Pencil draws while fingers keep selecting and moving contents. Pressure is
+recorded when the hardware reports it.
+
+### Documents and snapshots
+
+- **Switching documents**: `noteDocument(id)` gives each document fresh note state. The
+  previous one ends its interaction without an edit and does not write its viewport into
+  the next.
+- **Older data**: framework values decode their older shapes, such as connections saved
+  before joints existed.
+- **Snapshots**: `try note.snapshot(of: region, scale: 2)` renders a region offscreen. Its
+  result lists what it could not draw as it is (`incomplete`): live contents without a
+  poster, contents still loading, and connectors to ports a view declares.
+
+## Build and test
+
+```bash
+swift build
+env -u TOOLCHAINS swift test          # window-hosted tests need Xcode's toolchain
+
+# iOS
+xcodebuild -scheme NoteCore -destination 'generic/platform=iOS Simulator' build
+xcodebuild test -scheme swift-note-Package -destination 'platform=iOS Simulator,name=iPad Pro 11-inch (M5)'
+
+# Performance
+# pan and app-edit timings at 1,000–20,000 contents (window-hosted, printed)
+NOTE_BENCHMARK=1 env -u TOOLCHAINS swift test -c release --filter "NoteCoreBenchmark|DragBenchmark"
+```
+
+Checks that need hardware (Apple Pencil, a hardware keyboard, gestures over live
+contents) were run on an iPad with a harness app kept outside this repository; the
+module SPECs record them.
+
+## Specification and verification
+
+The contracts live in `SPEC.md` (package requirements) and in each module's `SPEC.md`
+(`Sources/NoteCore/SPEC.md`, `Sources/NoteFlow/SPEC.md`, `Sources/NoteInk/SPEC.md`). Each stage
+records its evidence: unit tests, window tests with real events, and mutants that the
+tests must catch. Its open items are recorded with it.
+
+The state machines are model-checked with TLA+ before they are implemented:
+
+| Model | Covers |
+|---|---|
+| `Verification/Interaction` | Selection, drag, resize, connection drags, joints |
+| `Verification/Editing` | Lock, read-only, groups |
+| `Verification/Viewport` | Viewport motion, animations, document switches |
+| `Verification/Connect` | Pointer and app-driven connection drafts |
+| `Verification/Live` | Live views, posters, loading contents |
+| `Verification/Ink` | Pencil strokes, erasers and claims |
+
+Each directory's `README.md` gives the command and the results. A model is derived from
+the contract, not from the code; the tests and mutants tie the code to the same
+contract.
