@@ -6,7 +6,9 @@ import SwiftUI
 /// the column and row borders, and outside the table a bar of column names above, a bar
 /// of row numbers to the leading side (a click focuses that column or row), a button at
 /// their corner that ends editing, and − / + buttons after the last column and below the
-/// last row that remove the last one or add one.
+/// last row that remove the last one or add one. A drag across cells selects a range,
+/// tinted; a button below the trailing corner merges it, or unmerges the focused merged
+/// cell (Stage 3j TE-5).
 public struct NoteStandardTableEditing: View {
     let context: NoteTableEditingContext
     let ringColor: Color
@@ -28,8 +30,18 @@ public struct NoteStandardTableEditing: View {
     public var body: some View {
         let focused = context.focused
         let textRect = context.textRect(focused)
+        let selected = context.rect(of: context.selection)
         ZStack(alignment: .topLeading) {
             context.table
+                .overlay(alignment: .topLeading) {
+                    if context.selection.cellCount > context.range(of: focused).cellCount {
+                        Rectangle()
+                            .fill(ringColor.opacity(0.12))
+                            .frame(width: selected.width, height: selected.height)
+                            .offset(x: selected.minX, y: selected.minY)
+                            .allowsHitTesting(false)
+                    }
+                }
                 .overlay(alignment: .topLeading) {
                     Rectangle()
                         .strokeBorder(ringColor, lineWidth: 2)
@@ -38,7 +50,9 @@ public struct NoteStandardTableEditing: View {
                         .allowsHitTesting(false)
                 }
                 .contentShape(Rectangle())
-                .gesture(SpatialTapGesture().onEnded { value in context.focus(context.cell(at: value.location)) })
+                .gesture(selectionDrag.exclusively(before: SpatialTapGesture().onEnded { value in
+                    context.focus(context.cell(at: value.location))
+                }))
             context.editor
                 .frame(width: textRect.width, height: textRect.height)
                 .offset(x: textRect.minX, y: textRect.minY)
@@ -95,6 +109,40 @@ public struct NoteStandardTableEditing: View {
             color: ringColor, canRemove: context.rows > 1
         )
         .offset(x: -(bar + gap), y: size.height + gap)
+        // Merge the selection, or unmerge the focused merged cell.
+        if context.canMergeSelection {
+            Self.textButton("Merge", color: ringColor) { context.mergeSelection() }
+                .offset(x: size.width + gap, y: size.height + gap)
+        } else if context.canUnmerge {
+            Self.textButton("Unmerge", color: ringColor) { context.unmerge() }
+                .offset(x: size.width + gap, y: size.height + gap)
+        }
+    }
+
+    private static func textButton(_ title: String, color: Color, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .padding(.horizontal, 5)
+                .frame(height: bar)
+        }
+        .buttonStyle(.plain)
+        .font(.system(size: 9, weight: .semibold))
+        .foregroundStyle(color)
+        .background(Capsule().strokeBorder(color, lineWidth: 1))
+        .fixedSize()
+    }
+
+    /// A drag across cells: focuses the cell where it starts and extends the selection to
+    /// the cell under it.
+    private var selectionDrag: some Gesture {
+        DragGesture(minimumDistance: 4, coordinateSpace: .named(Self.space))
+            .onChanged { value in
+                let start = context.cell(at: value.startLocation)
+                if context.range(of: start) != context.range(of: context.focused) {
+                    context.focus(start)
+                }
+                context.extendSelection(to: context.cell(at: value.location))
+            }
     }
 
     private static func header(_ title: String, isFocused: Bool) -> some View {

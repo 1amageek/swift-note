@@ -8,7 +8,10 @@ final class NoteTableLayout {
     let style: NoteTableStyle
     let columnWidths: [CGFloat]
     let headerRowCount: Int
-    private let texts: [[NoteTextLayout]]
+    /// The normalized merges (Stage 3j).
+    let merges: [NoteTableCellRange]
+    /// Text layouts of anchors and unmerged cells; nil for covered cells.
+    private let texts: [[NoteTextLayout?]]
 
     /// Lays out the table at its content's size, or filling `size`: column widths
     /// proportional to the content's, row heights proportional to the rows' natural
@@ -34,22 +37,38 @@ final class NoteTableLayout {
         if let size, size.width > 0, totalWidth > 0 {
             widths = content.columnWidths.map { $0 * size.width / totalWidth }
         }
-        var texts: [[NoteTextLayout]] = []
+        let merges = content.merges
+        var texts: [[NoteTextLayout?]] = []
         var needs: [CGFloat] = []
         var naturals: [CGFloat] = []
+        // Height a merge spanning several rows needs, by merge (TL-2).
+        var spanNeeds: [(range: NoteTableCellRange, need: CGFloat)] = []
         for row in 0..<content.rowCount {
-            var rowTexts: [NoteTextLayout] = []
+            var rowTexts: [NoteTextLayout?] = []
             var need: CGFloat = 0
             for column in 0..<content.columnCount {
-                // An empty cell still needs one line of height.
+                let cell = NoteTableCell(row: row, column: column)
+                let range = content.range(of: cell)
+                guard range.anchor == cell else {
+                    rowTexts.append(nil)
+                    continue
+                }
+                // An empty cell still needs one line of height; a merged cell wraps to
+                // its merged width (TL-1).
                 let string = content[row, column]
+                let width = widths[range.firstColumn...range.lastColumn].reduce(0, +)
                 let layout = NoteTextLayout(
                     text: string.isEmpty ? " " : string,
                     font: row < content.headerRowCount ? header : body,
                     color: color,
-                    width: max(1, widths[column] - padding.width * 2)
+                    width: max(1, width - padding.width * 2)
                 )
-                need = max(need, layout.usedSize.height + padding.height * 2)
+                let cellNeed = layout.usedSize.height + padding.height * 2
+                if range.rowCount == 1 {
+                    need = max(need, cellNeed)
+                } else {
+                    spanNeeds.append((range, cellNeed.rounded(.up)))
+                }
                 rowTexts.append(layout)
             }
             texts.append(rowTexts)
@@ -57,26 +76,97 @@ final class NoteTableLayout {
             needs.append(roundedNeed)
             naturals.append(max(content.minimumRowHeights[row], roundedNeed))
         }
+        Self.growSpans(&naturals, for: spanNeeds)
         var heights = naturals
         let naturalHeight = naturals.reduce(0, +)
         if let size, size.height > 0, naturalHeight > 0 {
             let factor = size.height / naturalHeight
             heights = zip(naturals, needs).map { natural, need in max(need, natural * factor) }
+            Self.growSpans(&heights, for: spanNeeds)
         }
         self.texts = texts
         self.rowHeights = heights
         self.columnWidths = widths
         self.headerRowCount = content.headerRowCount
+        self.merges = merges
+    }
+
+    /// TL-2: a merge spanning rows that needs more than they have grows its last row.
+    private static func growSpans(_ heights: inout [CGFloat], for spanNeeds: [(range: NoteTableCellRange, need: CGFloat)]) {
+        for (range, need) in spanNeeds.sorted(by: { $0.range.lastRow < $1.range.lastRow }) {
+            let total = heights[range.firstRow...range.lastRow].reduce(0, +)
+            if total < need { heights[range.lastRow] += need - total }
+        }
+    }
+
+    /// The merge or the single cell containing `cell`.
+    func range(of cell: NoteTableCell) -> NoteTableCellRange {
+        merges.first { $0.contains(cell) } ?? NoteTableCellRange(cell)
+    }
+
+    // MARK: - Navigation over merged cells (Stage 3j TE-2, TE-3)
+
+    /// The next cell in reading order that holds text (an anchor or an unmerged cell),
+    /// wrapping; the cell's own anchor when it is the only one.
+    func next(after cell: NoteTableCell) -> NoteTableCell {
+        step(from: cell) { $0.next(rows: rowHeights.count, columns: columnWidths.count) }
+    }
+
+    /// The previous such cell in reading order, wrapping.
+    func previous(before cell: NoteTableCell) -> NoteTableCell {
+        step(from: cell) { $0.previous(rows: rowHeights.count, columns: columnWidths.count) }
+    }
+
+    /// The cell under the cell's merge (or the cell), in the cell's column; the cell's
+    /// own anchor in the last row.
+    func below(_ cell: NoteTableCell) -> NoteTableCell {
+        let current = range(of: cell)
+        guard current.lastRow + 1 < rowHeights.count else { return current.anchor }
+        return range(of: NoteTableCell(row: current.lastRow + 1, column: cell.column)).anchor
+    }
+
+    private func step(from cell: NoteTableCell, _ advance: (NoteTableCell) -> NoteTableCell) -> NoteTableCell {
+        let start = range(of: cell).anchor
+        var candidate = start
+        for _ in 0..<(rowHeights.count * columnWidths.count) {
+            candidate = advance(candidate)
+            if candidate != start, range(of: candidate).anchor == candidate { return candidate }
+        }
+        return start
+    }
+
+    /// `range` grown until no merge crosses its border (TE-3).
+    func expanded(_ range: NoteTableCellRange) -> NoteTableCellRange {
+        var result = range
+        var changed = true
+        while changed {
+            changed = false
+            for merge in merges where merge.intersects(result) && !result.contains(merge) {
+                result = result.union(merge)
+                changed = true
+            }
+        }
+        return result
     }
 
     var size: CGSize {
         CGSize(width: columnWidths.reduce(0, +), height: rowHeights.reduce(0, +))
     }
 
+    /// The cell's rectangle; for a merged cell (any of its cells) the merged one (TL-4).
     func cellRect(_ cell: NoteTableCell) -> CGRect {
-        let x = columnWidths.prefix(cell.column).reduce(0, +)
-        let y = rowHeights.prefix(cell.row).reduce(0, +)
-        return CGRect(x: x, y: y, width: columnWidths[cell.column], height: rowHeights[cell.row])
+        rect(of: range(of: cell))
+    }
+
+    /// The rectangle of a range of cells.
+    func rect(of range: NoteTableCellRange) -> CGRect {
+        let x = columnWidths.prefix(range.firstColumn).reduce(0, +)
+        let y = rowHeights.prefix(range.firstRow).reduce(0, +)
+        return CGRect(
+            x: x, y: y,
+            width: columnWidths[range.firstColumn...range.lastColumn].reduce(0, +),
+            height: rowHeights[range.firstRow...range.lastRow].reduce(0, +)
+        )
     }
 
     /// The text area of a cell: its rectangle inset by the padding.
@@ -84,8 +174,14 @@ final class NoteTableLayout {
         cellRect(cell).insetBy(dx: style.cellPadding.width, dy: style.cellPadding.height)
     }
 
-    /// The cell containing a point, clamped into the table.
+    /// The cell containing a point, clamped into the table; in a merged cell its anchor
+    /// (TL-4).
     func cell(at point: CGPoint) -> NoteTableCell {
+        range(of: gridCell(at: point)).anchor
+    }
+
+    /// The grid cell containing a point, clamped into the table, ignoring merges.
+    func gridCell(at point: CGPoint) -> NoteTableCell {
         var row = 0, y: CGFloat = 0
         while row < rowHeights.count - 1, point.y >= y + rowHeights[row] { y += rowHeights[row]; row += 1 }
         var column = 0, x: CGFloat = 0
@@ -133,15 +229,8 @@ final class NoteTableLayout {
             context.fill(Path(CGRect(x: 0, y: 0, width: bounds.width, height: headerHeight)), with: .color(headerBackground))
         }
         var grid = Path()
-        var y: CGFloat = 0
-        for height in rowHeights.dropLast() {
-            y += height
-            grid.move(to: CGPoint(x: 0, y: y)); grid.addLine(to: CGPoint(x: bounds.width, y: y))
-        }
-        var x: CGFloat = 0
-        for width in columnWidths.dropLast() {
-            x += width
-            grid.move(to: CGPoint(x: x, y: 0)); grid.addLine(to: CGPoint(x: x, y: bounds.height))
+        for segment in gridSegments {
+            grid.move(to: segment.start); grid.addLine(to: segment.end)
         }
         grid.addRect(bounds.insetBy(dx: 0.25, dy: 0.25))
         if style.gridLineWidth > 0 {
@@ -150,13 +239,47 @@ final class NoteTableLayout {
         for row in texts.indices {
             for column in texts[row].indices {
                 let cell = NoteTableCell(row: row, column: column)
-                guard cell != skipped else { continue }
+                guard cell != skipped, let text = texts[row][column] else { continue }
                 let origin = textRect(cell).origin
                 context.withCGContext { cg in
                     cg.translateBy(x: origin.x, y: origin.y)
-                    texts[row][column].draw(in: cg)
+                    text.draw(in: cg)
                 }
             }
         }
+    }
+
+    /// The interior grid lines, without the parts inside merged cells (TL-3): each row
+    /// border and column border, split where a merge crosses it.
+    var gridSegments: [(start: CGPoint, end: CGPoint)] {
+        var segments: [(start: CGPoint, end: CGPoint)] = []
+        let rowEdges = self.rowEdges, columnEdges = self.columnEdges
+        let xs = [0] + columnEdges, ys = [0] + rowEdges
+        // The border below row r, across column c, is inside a merge spanning r and r + 1.
+        for row in rowEdges.indices.dropLast() {
+            var start: Int?
+            for column in 0...columnWidths.count {
+                let open = column < columnWidths.count
+                    && !merges.contains { $0.firstRow <= row && $0.lastRow > row && $0.firstColumn <= column && $0.lastColumn >= column }
+                if open, start == nil { start = column }
+                if !open, let first = start {
+                    segments.append((CGPoint(x: xs[first], y: ys[row + 1]), CGPoint(x: xs[column], y: ys[row + 1])))
+                    start = nil
+                }
+            }
+        }
+        for column in columnEdges.indices.dropLast() {
+            var start: Int?
+            for row in 0...rowHeights.count {
+                let open = row < rowHeights.count
+                    && !merges.contains { $0.firstColumn <= column && $0.lastColumn > column && $0.firstRow <= row && $0.lastRow >= row }
+                if open, start == nil { start = row }
+                if !open, let first = start {
+                    segments.append((CGPoint(x: xs[column + 1], y: ys[first]), CGPoint(x: xs[column + 1], y: ys[row])))
+                    start = nil
+                }
+            }
+        }
+        return segments
     }
 }

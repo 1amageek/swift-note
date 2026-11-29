@@ -181,12 +181,26 @@ While a table is edited, one focused cell is edited at a time. The standard UI s
 - a focus ring;
 - column names and row numbers around the table;
 - − / + buttons that remove or add columns and rows;
-- drag targets on the borders.
+- drag targets on the borders;
+- a drag across cells to select a range, and a Merge / Unmerge button for it.
 
 Replace the UI, the keys and the focus with
 `NoteTable(content:font:style:focus:commands:editingUI:)`. Its `NoteTableEditingContext`
 gives the layout, the focused cell's editor, the focus moves, the column and row sizes,
-row and column insertion and removal, and the names (`A`, `B`, … / `1`, `2`, …).
+row and column insertion and removal, the selection and merging, and the names
+(`A`, `B`, … / `1`, `2`, …).
+
+Merged cells are part of the table's data, so an app or an AI can build them directly:
+
+```swift
+var table = NoteTableContent(rows: 4, columns: 3)
+table[0, 0] = "Quarter results"
+table.merge(NoteTableCellRange(NoteTableCell(row: 0, column: 0), NoteTableCell(row: 0, column: 2)))
+```
+
+A merge keeps every text of its cells in its top-left cell, follows row and column
+insertion and removal, and lies in the header rows or in the body rows. Tables saved
+before merges existed open unchanged.
 
 ### Viewport
 

@@ -213,6 +213,55 @@ extension WindowHostedTests {
             #expect(board.editing == nil)
         }
 
+        /// A press, moves and a release in this window's top-left coordinates.
+        static func drag(from start: CGPoint, to end: CGPoint, in window: NSWindow) {
+            func send(_ type: NSEvent.EventType, _ point: CGPoint) {
+                guard let event = NSEvent.mouseEvent(
+                    with: type, location: NSPoint(x: point.x, y: Base.size.height - point.y), modifierFlags: [],
+                    timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                    context: nil, eventNumber: 0, clickCount: 1, pressure: 1
+                ) else { preconditionFailure("Could not create a mouse event") }
+                NSApplication.shared.sendEvent(event)
+                RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+            }
+            send(.leftMouseDown, start)
+            for step in 1...8 {
+                let t = CGFloat(step) / 8
+                send(.leftMouseDragged, CGPoint(x: start.x + (end.x - start.x) * t, y: start.y + (end.y - start.y) * t))
+            }
+            send(.leftMouseUp, end)
+        }
+
+        @Test("The standard UI: a drag selects cells, Merge merges them and focuses the merged cell, Unmerge splits it (Stage 3j TE-5)", .timeLimit(.minutes(1)))
+        func standardMerge() async {
+            let board = Board()
+            board.custom = false
+            let window = Self.makeWindow(board)
+            defer { window.close() }
+            Base.doubleClick(CGPoint(x: 150, y: 60), in: window)
+            await InkIntegrationTests.settle(.milliseconds(400), in: window) { board.editing == "table" }
+            #expect(board.table.merges.isEmpty)
+            // The table is at (20, 20), columns of 90 and rows of 26, one header row. Drag from
+            // cell (1, 0) (x 20...110, y 46...72) to cell (2, 1) (x 110...200, y 72...98).
+            Self.drag(from: CGPoint(x: 65, y: 59), to: CGPoint(x: 155, y: 85), in: window)
+            await InkIntegrationTests.settle(.milliseconds(300), in: window)
+            // The Merge button sits below the table's trailing corner, from (294, 102).
+            Self.click(CGPoint(x: 310, y: 109), in: window)
+            let merged = NoteTableCellRange(NoteTableCell(row: 1, column: 0), NoteTableCell(row: 2, column: 1))
+            await InkIntegrationTests.settle(.milliseconds(300), in: window) { board.table.merges == [merged] }
+            #expect(board.table.merges == [merged], "the dragged range merged")
+            #expect(board.editing == "table", "merging keeps editing")
+            // The merged cell is focused: typing goes to its anchor.
+            Base.type("M", in: window)
+            await InkIntegrationTests.settle(.milliseconds(200), in: window) { board.table[1, 0] == "M" }
+            #expect(board.table[1, 0] == "M")
+            // The same place now unmerges the focused merged cell.
+            Self.click(CGPoint(x: 310, y: 109), in: window)
+            await InkIntegrationTests.settle(.milliseconds(300), in: window) { board.table.merges.isEmpty }
+            #expect(board.table.merges.isEmpty, "Unmerge split it")
+            #expect(board.table[1, 0] == "M", "the text stayed in the anchor")
+        }
+
         @Test("The table draws no selection; the note's decoration does (UI-9)", .timeLimit(.minutes(1)))
         func noSelectionInTable() async {
             func border(_ board: Board, _ window: NSWindow) -> (r: CGFloat, g: CGFloat, b: CGFloat) {

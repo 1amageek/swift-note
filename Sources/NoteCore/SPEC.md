@@ -1753,3 +1753,111 @@ ports and the table editing UI (resize is, see the iOS affordance fix above).
 Notes: the table's header bars and buttons are inside the table's view, so they scale
 with the zoom and show while the table is edited; an app that wants them on selection
 makes the table edited when it is selected, or draws its own in `noteAffordances`.
+
+---
+
+# NoteCore — Stage 3j Contract (Merged Cells and Cell Ranges)
+
+Status: contract for implementation (2026-11-29). A table can merge a rectangle of
+cells into one cell, as in Keynote and Numbers. The table owns the data, layout,
+drawing, hit testing and navigation of merged cells; the editing context offers
+selecting a range, merging it and unmerging; the standard UI uses them.
+
+## Public contract (additions)
+
+```swift
+public struct NoteTableCellRange: Sendable, Hashable, Codable   // an inclusive rectangle
+    init(_ a: NoteTableCell, _ b: NoteTableCell)                  // any two corners
+    firstRow, firstColumn, lastRow, lastColumn; anchor; contains(_:); cellCount
+
+NoteTableContent
+    merges: [NoteTableCellRange]                                  // app-owned, normalized
+    merge(_:) -> Bool, unmerge(containing:) -> Bool, mergedRange(containing:)
+
+NoteTableEditingContext
+    selection: NoteTableCellRange, merges, range(of:)
+    extendSelection(to:), canMergeSelection, mergeSelection(), canUnmerge, unmerge()
+```
+
+## Data (TM)
+
+- TM-1 A valid merge is inside the table, has at least two cells, lies entirely in the
+  header rows or entirely in the body rows, and overlaps no other merge.
+- TM-2 Covered cells are empty: only a merge's anchor (its top-left cell) holds text.
+  `merge(_:)` keeps every non-empty text of the range, joined in reading order with a
+  line break, in the anchor, and empties the other cells; it absorbs the merges the
+  range contains and refuses (returns false, no change) a range that is invalid or
+  partly overlaps a merge. `unmerge(containing:)` leaves the text in the anchor.
+- TM-3 Writing a covered cell through the subscript writes its anchor.
+- TM-4 Inserting a row or column inside a merge widens it; before it, moves it.
+  Removing one inside a merge narrows it, and removing the anchor's row or column first
+  moves the anchor's text to the cell that becomes the anchor; a merge left with one
+  cell is removed.
+- TM-5 Normalization (decoding, layout, every mutating helper) removes invalid merges —
+  outside the table, single cells, crossing the header boundary (also after the app
+  changes `headerRowCount`), and any overlapping an earlier merge in the array — and
+  moves text left in covered cells into the anchor (TM-2). Data without `merges`
+  decodes with none; a table without merges encodes without the key, as before.
+
+## Layout and drawing (TL)
+
+- TL-1 A merged cell's rectangle spans its rows and columns; its text wraps to the
+  merged width.
+- TL-2 Rows still fit single-row cells. A merge spanning several rows that needs more
+  height than its rows have grows its last row by the difference; this holds when the
+  table is fitted to a size too.
+- TL-3 Grid lines are not drawn inside a merged cell.
+- TL-4 `cell(at:)`, `cellRect(_:)` and `textRect(_:)` answer for the merge: a point in
+  a covered cell is the anchor, and a covered cell's rectangle is the merged one.
+
+## Editing (TE)
+
+- TE-1 The focused cell is always an anchor or an unmerged cell; a focus on a covered
+  cell (from the app's binding or a click) means its anchor.
+- TE-2 Tab, Shift-Tab and Return skip covered cells: next and previous in reading order
+  of the cells' anchors; below is the cell under the merge's last row, in the focused
+  column.
+- TE-3 The selection is the rectangle from the focused cell to an extent cell, grown
+  until no merge crosses its border. Focusing a cell collapses it to that cell's merge
+  or the cell.
+- TE-4 `mergeSelection()` merges the selection when it is a valid new merge (TM-1,
+  more than one cell) and focuses its anchor; `unmerge()` unmerges the focused merge.
+  Both change the content through the table's binding, as other edits do.
+- TE-5 The standard UI: a drag across cells selects the range; the selection is tinted;
+  a button below the table's trailing corner merges the selection, or unmerges the
+  focused merge.
+
+## Verification plan
+
+Unit tests for TM, TL and TE-1..TE-4 (data, layout and navigation are values and local
+view state; no TLA+ model, as in Stage 2e). Each rule is checked to reject a mutant.
+Window tests with real events (macOS) for TE-5. iPad simulator: the unit tests.
+
+## Stage 3j verification (2026-11-29)
+
+| Contract | Evidence |
+|---|---|
+| TM-1 refusals: a partial overlap, a single cell, outside the table, across the header boundary; a merge inside the header rows | `NoteTableMergeTests.refusals` |
+| TM-2 merging keeps every non-empty text in reading order in the anchor, empties the rest, absorbs inner merges, takes any two corners | `NoteTableMergeTests.mergeKeepsText` |
+| TM-2, TM-3 unmerging keeps the text; writing a covered cell writes the anchor | `NoteTableMergeTests.unmergeAndWrite` |
+| TM-4 insert inside widens, before moves, after leaves; removing the anchor's row or column moves its text; one cell left removes the merge | `NoteTableMergeTests.insertAdjusts`, `.removeAdjusts` |
+| TM-5 normalization drops invalid and overlapping merges (also after a header change) and moves covered text; older data decodes without merges, unmerged tables encode without the key, reversed corners decode in order | `NoteTableMergeTests.normalization`, `.coding` |
+| TL-1, TL-4 merged rectangle, anchor under a covered point, text wrapped to the merged width | `NoteTableMergeTests.mergedGeometry`, `.wrapsToMergedWidth` |
+| TL-2 a merge over rows grows its last row, also when fitted | `NoteTableMergeTests.spanGrowsLastRow` |
+| TL-3 no grid line inside a merge; unmerged grids unchanged | `NoteTableMergeTests.gridSkipsMerges` |
+| TE-1..TE-4 navigation skips covered cells; selections grow through chained merges; the context merges a valid selection, refuses one cell, an existing merge and the header boundary, unmerges, focuses the anchor of a covered cell | `NoteTableMergeTests.navigation`, `.selectionGrows`, `.contextActions` |
+| TE-5 the standard UI: a drag selects (1, 0)…(2, 1), Merge merges it and typing goes to the merged cell, Unmerge splits it keeping the text | `NoteTableUIIntegrationTests.standardMerge` (real events, macOS; 3 runs) |
+| Earlier table behavior unchanged | `NoteTableTests`, `NoteTableIntegrationTests`, `NoteTableUIIntegrationTests` (macOS); the package's non-window tests on the iPad simulator (176 + 25 + 7) |
+| Mutants: absorbing, covered writes, widening, text moving with the anchor, the header rule, covered text, the encoding, span growth, grid gaps, anchor hit test, Tab skipping, Return under the span, repeated growth, the header rule in the context, anchor focus, merged wrap width, the editor's identity, the drag, the Merge and Unmerge buttons — 20 of 20 fail the tests | |
+
+Found by the window test: after Merge, typing did not reach the merged cell. The button
+press gave the keyboard focus to the surface, and the editor was kept because the
+focused anchor did not change. The editor's identity is now the focused cell's range, so
+Merge and Unmerge make a new editor that takes the focus (`standardMerge`, red before;
+mutant fails).
+
+Not run: the other window suites that host tables (connectors to table rows, Flow, ink,
+extension points; their tables have no merges, and an unmerged table lays out and draws
+the same lines as before, `gridSkipsMerges`), the table UI on iPad with touches, and the
+pan benchmark with tables (an unmerged table adds one empty-array lookup per cell to its
+layout).
