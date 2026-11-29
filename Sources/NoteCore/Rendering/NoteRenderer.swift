@@ -61,12 +61,16 @@ enum NoteRenderer {
     }
 
     private nonisolated static func drawConnectors(_ snapshot: RenderSnapshot, time: Double, in context: inout GraphicsContext) {
+        let screen = 1 / max(snapshot.viewport.zoom, 0.0001)
         for stroke in snapshot.connectorStrokes {
+            // A screen-sized stroke's width, dash and phase are points: in world units they
+            // are divided by the zoom.
+            let scale = stroke.scalesWithZoom ? 1 : screen
             context.stroke(
                 stroke.path, with: .color(stroke.color),
                 style: StrokeStyle(
-                    lineWidth: stroke.lineWidth, lineCap: .round, lineJoin: .round,
-                    dash: stroke.dash, dashPhase: stroke.dashPhase(at: time)
+                    lineWidth: stroke.lineWidth * scale, lineCap: .round, lineJoin: .round,
+                    dash: stroke.dash.map { $0 * scale }, dashPhase: stroke.dashPhase(at: time) * scale
                 )
             )
         }

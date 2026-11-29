@@ -695,6 +695,7 @@ struct NoteSurface<ID: Hashable & Sendable>: View {
         let lineWidth: CGFloat
         let dash: [CGFloat]
         let dashSpeed: CGFloat
+        let scalesWithZoom: Bool
     }
 
     /// A content's frame as drawn: the interaction's override, or the app's frame.
@@ -753,16 +754,21 @@ struct NoteSurface<ID: Hashable & Sendable>: View {
             let record = connectors.records[position]
             guard let shape = connectorShape(record, overrides: overrides, joints: joints) else { continue }
             let style = record.style
-            let key = StrokeKey(color: style.color, lineWidth: style.lineWidth, dash: style.dash, dashSpeed: style.dashSpeed)
+            let key = StrokeKey(
+                color: style.color, lineWidth: style.lineWidth, dash: style.dash, dashSpeed: style.dashSpeed,
+                scalesWithZoom: style.lineScalesWithZoom
+            )
             if let at = strokeIndex[key] {
                 drawing.strokes[at] = RenderSnapshot.ConnectorStroke(
                     path: Self.appending(shape.line, to: drawing.strokes[at].path),
-                    color: style.color, lineWidth: style.lineWidth, dash: style.dash, dashSpeed: style.dashSpeed
+                    color: style.color, lineWidth: style.lineWidth, dash: style.dash, dashSpeed: style.dashSpeed,
+                    scalesWithZoom: style.lineScalesWithZoom
                 )
             } else {
                 strokeIndex[key] = drawing.strokes.count
                 drawing.strokes.append(.init(
-                    path: shape.line, color: style.color, lineWidth: style.lineWidth, dash: style.dash, dashSpeed: style.dashSpeed
+                    path: shape.line, color: style.color, lineWidth: style.lineWidth, dash: style.dash, dashSpeed: style.dashSpeed,
+                    scalesWithZoom: style.lineScalesWithZoom
                 ))
             }
             if !shape.marks.isEmpty {
@@ -794,7 +800,8 @@ struct NoteSurface<ID: Hashable & Sendable>: View {
         for position in connectors.positions(intersecting: probe).reversed() {
             let record = connectors.records[position]
             guard let shape = connectorShape(record, overrides: [:]) else { continue }
-            let hitArea = shape.line.strokedPath(StrokeStyle(lineWidth: tolerance * 2 + record.style.lineWidth, lineCap: .round, lineJoin: .round))
+            let lineWidth = record.style.lineScalesWithZoom ? record.style.lineWidth : record.style.lineWidth / viewport.zoom
+            let hitArea = shape.line.strokedPath(StrokeStyle(lineWidth: tolerance * 2 + lineWidth, lineCap: .round, lineJoin: .round))
             if hitArea.contains(world) { return record.id }
         }
         return nil

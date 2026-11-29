@@ -129,7 +129,10 @@ final class ConnectorIndex<ID: Hashable & Sendable> {
     private static func sameLayout(_ lhs: [ConnectorRecord<ID>], _ rhs: [ConnectorRecord<ID>]) -> Bool {
         guard lhs.count == rhs.count else { return false }
         for (a, b) in zip(lhs, rhs) {
+            // Everything the bounds depend on (`bounds(of:)`).
             guard a.id == b.id, a.connection == b.connection, a.style.lineWidth == b.style.lineWidth,
+                  a.style.lineScalesWithZoom == b.style.lineScalesWithZoom, a.style.curvature == b.style.curvature,
+                  a.style.labelScalesWithZoom == b.style.labelScalesWithZoom,
                   (a.style.label == nil) == (b.style.label == nil) else { return false }
         }
         return true
@@ -194,7 +197,10 @@ final class ConnectorIndex<ID: Hashable & Sendable> {
         if !joints.isEmpty {
             longest += max(hypot(source.width, source.height), hypot(target.width, target.height)) / 2
         }
-        let margin = ConnectorGeometry.controlDistance(longest, style.curvature) + ConnectorGeometry.markSize(style.lineWidth) + style.lineWidth
+        // A screen-sized line is wider in world units when zoomed out: counted at the same
+        // lowest zoom as screen-sized labels.
+        let lineWidth = style.lineScalesWithZoom ? style.lineWidth : style.lineWidth / RenderSnapshot.ConnectorLabel.lowestScreenSizedZoom
+        let margin = ConnectorGeometry.controlDistance(longest, style.curvature) + ConnectorGeometry.markSize(style.lineWidth) + lineWidth
         // The label box is centered on the route. A label kept at its screen size is
         // larger in world units when zoomed out: its box is counted at the default lowest
         // zoom (a lower zoom limit can cull a label reaching farther).

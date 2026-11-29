@@ -249,6 +249,55 @@ struct NoteConnectorTests {
         #expect(RenderSnapshot.ConnectorLabel(text: "x", point: .zero, style: NoteConnectorStyle(label: "x")).scalesWithZoom, "scales by default")
     }
 
+    @Test("A screen-sized line keeps its width at every zoom; a world line scales with it", .timeLimit(.minutes(1)))
+    func screenSizedLine() {
+        // A horizontal line at screen y 30 drawn at zoom 2 with width 2: a world line is 4
+        // points wide (covers y 31.5), a screen-sized one 2 (does not).
+        func red(scales: Bool) -> Bool? {
+            var line = Path()
+            line.move(to: CGPoint(x: 0, y: 15))
+            line.addLine(to: CGPoint(x: 60, y: 15))
+            let snapshot = RenderSnapshot(
+                viewport: Viewport(offset: .zero, zoom: 2),
+                connectorStrokes: [.init(path: line, color: Color(red: 1, green: 0, blue: 0), lineWidth: 2, dash: [], scalesWithZoom: scales)],
+                connectorFills: [], connectorLabels: [],
+                chunks: [], interaction: nil, layerFrames: [], placeholders: [], placeholderColor: .clear,
+                placeholderCornerRadius: 0, decoration: nil
+            )
+            let renderer = ImageRenderer(content: Canvas { context, _ in NoteRenderer.draw(snapshot, in: &context) }
+                .frame(width: 120, height: 60).background(Color.black))
+            renderer.scale = 4
+            guard let image = renderer.cgImage else { return nil }
+            var data = [UInt8](repeating: 0, count: 4)
+            guard let bitmap = CGContext(data: &data, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
+                                         space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+            // Screen point (60, 31.5) at scale 4.
+            bitmap.draw(image, in: CGRect(x: -240, y: -(CGFloat(image.height) - 1 - 126), width: CGFloat(image.width), height: CGFloat(image.height)))
+            return data[0] > 200
+        }
+        #expect(red(scales: true) == true, "4 points wide at zoom 2")
+        #expect(red(scales: false) == false, "2 points wide at every zoom")
+    }
+
+    @Test("The index rebuilds bounds when only a connector's curvature or screen sizing changes", .timeLimit(.minutes(1)))
+    func boundsFollowStyle() {
+        let contents = Self.contents(["a": CGRect(x: 0, y: 0, width: 50, height: 50), "b": CGRect(x: 300, y: 0, width: 50, height: 50)])
+        let index = ConnectorIndex<String>(cellSize: 512)
+        let connection = NoteConnection(source: NoteEndpoint("a"), target: NoteEndpoint("b"))
+        index.sync([ConnectorRecord(id: "ab", connection: connection, style: NoteConnectorStyle())], contents: contents, cellSize: 512)
+        // Far above the route: outside the standard margin, inside a strong curve's.
+        let probe = CGRect(x: 150, y: -400, width: 10, height: 10)
+        #expect(index.positions(intersecting: probe).isEmpty)
+        let strong = NoteConnectorStyle(curvature: NoteConnectorStyle.Curvature(minimum: 500, factor: 0))
+        index.sync([ConnectorRecord(id: "ab", connection: connection, style: strong)], contents: contents, cellSize: 512)
+        #expect(index.positions(intersecting: probe) == [0], "curvature widens the bounds")
+        let screenLine = NoteConnectorStyle(lineWidth: 50, lineScalesWithZoom: false)
+        index.sync([ConnectorRecord(id: "ab", connection: connection, style: NoteConnectorStyle(lineWidth: 50))], contents: contents, cellSize: 512)
+        #expect(index.positions(intersecting: probe).isEmpty)
+        index.sync([ConnectorRecord(id: "ab", connection: connection, style: screenLine)], contents: contents, cellSize: 512)
+        #expect(index.positions(intersecting: probe) == [0], "a screen-sized line is counted at the lowest zoom")
+    }
+
     @Test("Declared ports resolve and scale with the frame; standard ports always exist", .timeLimit(.minutes(1)))
     func ports() {
         let registry = PortRegistry<String>()

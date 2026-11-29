@@ -77,6 +77,10 @@ public struct NoteConnectorStyle: Sendable, Hashable {
     public var labelScalesWithZoom: Bool
     /// How far curved routes bend.
     public var curvature: Curvature
+    /// True keeps `lineWidth`, `dash` and `dashSpeed` in world units, scaling with the
+    /// zoom like contents; false keeps them in points on screen at every zoom. End marks
+    /// scale with the zoom either way.
+    public var lineScalesWithZoom: Bool
 
     public init(
         route: Route = .curved,
@@ -93,7 +97,8 @@ public struct NoteConnectorStyle: Sendable, Hashable {
         labelBackground: Color? = .white,
         labelPlacement: LabelPlacement = .middleSegment,
         labelScalesWithZoom: Bool = true,
-        curvature: Curvature = .standard
+        curvature: Curvature = .standard,
+        lineScalesWithZoom: Bool = true
     ) {
         self.route = route
         self.cornerRadius = cornerRadius.isFinite ? max(0, cornerRadius) : 0
@@ -110,5 +115,6 @@ public struct NoteConnectorStyle: Sendable, Hashable {
         self.labelPlacement = labelPlacement
         self.labelScalesWithZoom = labelScalesWithZoom
         self.curvature = curvature
+        self.lineScalesWithZoom = lineScalesWithZoom
     }
 }

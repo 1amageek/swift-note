@@ -24,6 +24,8 @@ struct RenderSnapshot: Sendable {
         let dash: [CGFloat]
         /// World units per second the dash moves along the path (CN-5).
         var dashSpeed: CGFloat = 0
+        /// False: `lineWidth`, `dash` and `dashSpeed` are in points on screen.
+        var scalesWithZoom = true
 
         /// Whether the stroke moves: a dash with a speed.
         var isAnimated: Bool { dashSpeed != 0 && !dash.isEmpty }
