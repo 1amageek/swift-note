@@ -1633,7 +1633,11 @@ Affordances of the note:
   macOS); a view that goes away before its drag ends cancels it and ignores the rest.
 - UI-4: the standard selection decoration draws outlines, highlighted connectors, the
   draft, the target's ports during a draft and the selection rectangle; no affordance.
-  A press on an affordance view is not a tap of the note (as for overlays, T-7).
+  A press an affordance view takes with its own gesture is not a tap of the note (as
+  for overlays, T-7). The surface's press belongs to the Canvas and the affordance layer
+  together (the affordance gestures are its children, so they win on every platform);
+  a part of the layer without a gesture passes the press to the note. The layer draws
+  above the Canvas and below live views, drag regions, accessories and overlays.
 - UI-5: content-declared handle ports (`noteContentPorts` with `isHandle`, drawn by the
   content) and connection start areas (CN-2) stay declarations of the app.
 
@@ -1704,10 +1708,32 @@ Review fixes (2026-11-29):
   that path does not run on macOS and is not covered.
 - The dead `jointHandle(at:)` was removed; `NoteSelectionContext` docs updated.
 
+iOS affordance fix (2026-11-29, found by moving an app onto swift-note):
+- On iOS no affordance took a touch: a press or tap on a resize handle acted on the
+  note under it (`tap empty` past a corner, a move of the content inside one), in the
+  0.1.0 code. Probe on the iPad simulator (InkLab, synthesized touches): the handle's
+  frame contained the touch and the layer was enabled with the resizable content, but
+  neither the handle's drag nor a plain tap gesture on it ever ran; with the surface's
+  press gesture removed, the same drag resized. As siblings, iOS gave the press to the
+  Canvas's gesture below the layer; `highPriorityGesture` on the handle did not change
+  that. macOS was not affected (its window tests passed before and after).
+- Fix: the surface's press gesture is attached to a container of the Canvas and the
+  affordance layer, so an affordance's gesture is a child of it. Live views, drag
+  regions, accessories and overlays stay outside: on iOS a SwiftUI gesture on a
+  container also sees touches on the platform views inside it, which would turn a drag
+  in an edited text view into a move of its content.
+- Evidence after the fix, iPad simulator (InkLab, synthesized touches): a corner drag
+  resizes a content selected by a tap and one selected by the app (one `.resize` edit);
+  a tap on empty space deselects; a body drag moves; a drag on empty space selects by
+  rectangle; a double tap edits a text box, typing enters text, a drag inside the
+  edited text box does not move it, a tap outside ends editing. The same corner drag
+  resizes a container in an app's board, from a bottom and a top corner. macOS: the full
+  suite passes (277). Not covered by an automated test: the package has no iOS touch
+  synthesis.
+
 Not measured: the per-frame cost of the affordance views with a selected content or
-connector (the benchmark pans with nothing selected). Not run on iOS: the affordance
-layer and the table UI changed the iOS input path for resize, joints, ports and table
-editing, and have no iOS runtime evidence (the Stage 3g iPad check predates them).
+connector (the benchmark pans with nothing selected). Not run on iOS: joint handles,
+ports and the table editing UI (resize is, see the iOS affordance fix above).
 
 Notes: the table's header bars and buttons are inside the table's view, so they scale
 with the zoom and show while the table is edited; an app that wants them on selection

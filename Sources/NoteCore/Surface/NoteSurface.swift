@@ -293,7 +293,6 @@ struct NoteSurface<ID: Hashable & Sendable>: View {
                 state.selectionMirror.hover(nil)
             }
         }
-        .gesture(pointerGesture(viewport: viewport))
         .onChange(of: isRegionGestureActive) { wasActive, isActive in
             guard wasActive, !isActive else { return }
             // A region drag cancelled instead of ended leaves no interaction behind.
@@ -324,7 +323,18 @@ struct NoteSurface<ID: Hashable & Sendable>: View {
         }
 
         return ZStack(alignment: .topLeading) {
-            canvas
+            // The surface's presses belong to the Canvas and the affordance layer together:
+            // an affordance's own gesture, a child of this one, wins over it on every
+            // platform. (As siblings, iOS gave the press to the Canvas below an affordance.)
+            // Live views, drag regions, accessories and overlays stay outside, so a press
+            // on them never reaches the surface.
+            ZStack(alignment: .topLeading) {
+                canvas
+                affordances(affordanceContext(
+                    selection: selectionContext, editing: editing, frames: frames, positionByID: positionByID, offsets: offsets, viewport: viewport
+                ))
+            }
+            .gesture(pointerGesture(viewport: viewport))
             ForEach(live.rows, id: \.self) { id in
                 if let position = positionByID[id] {
                     overlayRow(id: id, position: position, presentation: live.presentations[id], editing: editing,
@@ -335,9 +345,6 @@ struct NoteSurface<ID: Hashable & Sendable>: View {
                         .environment(\.isNoteDropTarget, state.selectionMirror.dropTarget == id)
                 }
             }
-            affordances(affordanceContext(
-                selection: selectionContext, editing: editing, frames: frames, positionByID: positionByID, offsets: offsets, viewport: viewport
-            ))
             ForEach(dragRegionIDs(editing: editing), id: \.self) { id in
                 dragRegionHandle(id: id, overrides: overrides, viewport: viewport)
             }
