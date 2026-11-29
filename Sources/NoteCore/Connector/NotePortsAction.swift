@@ -34,7 +34,8 @@ public struct NotePortsAction: Sendable, Equatable {
     /// app's handles: `.environment(\.noteContentPorts, declarePorts?.appending { size in
     /// handles(in: size) })` around that view. `ports` gets the size of each declaration
     /// and returns positions at that size. Equal to `self`: it declares for the same
-    /// content.
+    /// content, so replacing `ports` does not make the view declare again. The view
+    /// declares when its own geometry changes, so `ports` must depend only on the size.
     public func appending(_ ports: @escaping @MainActor @Sendable (CGSize) -> [NotePort]) -> NotePortsAction {
         let action = self.action
         return NotePortsAction(owner: owner, id: id) { list, size in

@@ -740,7 +740,10 @@ connection drag of R-FLOW-2 in its undirected form.
 - A declaration replaces the content's previous one. A content whose view declares ports
   itself and whose app declares more (a table with the app's handles) puts
   `noteContentPorts.appending(_:)` around that view: every declaration then carries the
-  app's ports too, computed for the declared size.
+  app's ports too, computed for the declared size. The view declares when its own
+  geometry changes (a table: its row edges or width), so the appended ports may depend
+  only on the size; app ports that change for another reason need a view that declares
+  them itself.
 - An endpoint names a port or none. With none, the connector attaches where the line
   between the two contents' centers leaves the content's frame. A named port that is
   not known (not declared yet or no longer) attaches like none.

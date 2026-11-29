@@ -204,7 +204,8 @@ before merges existed open unchanged.
 
 Every table declares a port at the middle of each row's sides
 (`NoteTable.port(row:side:)`), so connectors can link rows. To keep the app's own handles
-on a table as well, add them to the table's declaration:
+on a table as well, add them to the table's declaration (they are declared when the
+table's geometry changes, so they may depend only on its size):
 
 ```swift
 @Environment(\.noteContentPorts) private var declarePorts
