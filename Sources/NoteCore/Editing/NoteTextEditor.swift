@@ -166,6 +166,17 @@ struct NoteTextEditor: UIViewRepresentable {
         return view
     }
 
+    /// The size the container gives (a table cell's text rect, a text box inside its
+    /// insets). A non-scrolling `UITextView` otherwise reports its unwrapped text as its
+    /// intrinsic size, and SwiftUI would draw it wider than the cell, over its neighbors.
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: FocusingTextView, context: Context) -> CGSize? {
+        guard let width = proposal.width, width.isFinite else { return nil }
+        if let height = proposal.height, height.isFinite {
+            return CGSize(width: width, height: height)
+        }
+        return CGSize(width: width, height: uiView.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude)).height)
+    }
+
     func updateUIView(_ view: FocusingTextView, context: Context) {
         let coordinator = context.coordinator
         coordinator.text = $text
@@ -191,6 +202,7 @@ struct NoteTextEditor: UIViewRepresentable {
         if !style.wraps {
             view.textContainer.size = CGSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
         }
+        coordinator.measuring = (attributes, NoteTextLayout.alignment(style.alignment))
     }
 
     @MainActor
@@ -200,6 +212,8 @@ struct NoteTextEditor: UIViewRepresentable {
         var fit: NoteFitAction?
         var onCommand: (@MainActor (NoteTextCommand) -> Bool)?
         var endEditing: NoteEndEditingAction?
+        /// The text's attributes and alignment, to measure it as the display lays it out.
+        var measuring: (attributes: [NSAttributedString.Key: Any], alignment: NSTextAlignment)?
         init(text: Binding<String>) { self.text = text }
 
         /// A key command: the owner first; Escape then ends editing, and Tab and Return
@@ -216,10 +230,18 @@ struct NoteTextEditor: UIViewRepresentable {
 
         func textViewDidChange(_ textView: UITextView) {
             text.wrappedValue = textView.text
-            guard let fit, let manager = textView.textLayoutManager else { return }
-            manager.ensureLayout(for: manager.documentRange)
+            guard let fit, let measuring,
+                  let font = measuring.attributes[.font] as? NotePlatformFont,
+                  let color = measuring.attributes[.foregroundColor] as? NotePlatformColor else { return }
+            // Measured apart from the text view: a non-scrolling UITextView keeps its
+            // container as tall as itself, so its own layout holds only the lines that fit
+            // the old height, and a fitting box would shrink back to them.
+            let layout = NoteTextLayout(
+                text: textView.text, font: font, color: color,
+                width: style.wraps ? textView.bounds.width : nil, alignment: measuring.alignment
+            )
             let boxWidth = textView.bounds.width + style.insets.leading + style.insets.trailing
-            if let size = style.fitSize(used: manager.usageBoundsForTextContainer.size, boxWidth: boxWidth) {
+            if let size = style.fitSize(used: layout.usedSize, boxWidth: boxWidth) {
                 fit(size)
             }
         }
@@ -252,6 +274,17 @@ struct NoteTextEditor: UIViewRepresentable {
         @objc func tabKey() { coordinator?.perform(.tab, in: self) }
         @objc func backtabKey() { coordinator?.perform(.backtab, in: self) }
         @objc func returnKey() { coordinator?.perform(.newline, in: self) }
+
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            // A non-scrolling UITextView sets its container to its own height, which the
+            // layout rounds to pixels: a fitting box's last line, a fraction of a point
+            // taller, would not be laid out at all. The view's bounds clip the text instead.
+            if !isScrollEnabled, textContainer.size.height != .greatestFiniteMagnitude {
+                textContainer.size = CGSize(width: textContainer.size.width, height: .greatestFiniteMagnitude)
+                textLayoutManager?.textViewportLayoutController.layoutViewport()
+            }
+        }
 
         override func didMoveToWindow() {
             super.didMoveToWindow()
