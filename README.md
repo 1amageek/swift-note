@@ -30,7 +30,7 @@ content, connectors between contents, Apple Pencil ink, and tables — drawn thr
 ```swift
 // Package.swift
 dependencies: [
-    .package(url: "https://github.com/1amageek/swift-note.git", from: "0.1.0"),
+    .package(url: "https://github.com/1amageek/swift-note.git", from: "0.2.0"),
 ],
 targets: [
     .target(name: "App", dependencies: [.product(name: "SwiftNote", package: "swift-note")]),
@@ -45,7 +45,7 @@ targets: [
 import SwiftNote
 
 struct Card: Identifiable { let id: String; var frame: CGRect; var title: String }
-struct Link: Identifiable { let id: String; var connection: NoteConnection<String> }
+struct Link: Identifiable { let id: String; var connection: NoteConnection<String>; var title: String? = nil }
 
 struct BoardView: View {
     @State private var cards: [Card] = []
@@ -86,6 +86,40 @@ A collection declares per-content behavior: `.editable`, `.resizeRule`,
 `.connectable(start:target:)`, `.rotation(\.angle)`, `.parent(\.parentID)` and
 `.container`, `.locked`, `.live`, `.loading`, `.takesPencil`. Several `NoteContents`
 collections of different types can sit in one note, in drawing order.
+
+### Connector styles
+
+`NoteConnectors` takes a style per connector. Every option has a default, so a style
+names only what differs.
+
+```swift
+NoteConnectors(links, connection: \.connection) { link in
+    NoteConnectorStyle(
+        route: link.connection.joints.isEmpty ? .curved : .straight,
+        color: .gray,
+        lineWidth: 1.5,
+        dash: [5, 5],
+        dashSpeed: 30,                          // moving dashes, source to target
+        targetMark: .openArrow,                 // or .arrow, .dot, .none
+        label: link.title,
+        labelBackground: Color(white: 0.95),
+        labelPlacement: .longestSegment,        // on routes through joints
+        labelScalesWithZoom: false,             // text stays the same size on screen
+        curvature: .init(minimum: 50, factor: 0.4),
+        lineScalesWithZoom: false               // width and dashes stay in screen points
+    )
+}
+```
+
+| Option | Default | Effect |
+|---|---|---|
+| `route` | `.curved` | `.straight`, `.curved` (leaves and enters along each port's direction) or `.orthogonal` |
+| `cornerRadius` | `0` | Rounds the corners of straight routes through joints and of orthogonal routes |
+| `sourceMark`, `targetMark` | `.none`, `.arrow` | `.arrow`, `.openArrow` (two strokes in the line's width and dash), `.dot`, `.none` |
+| `labelPlacement` | `.middleSegment` | `.longestSegment` keeps the label on the longest stretch of a route with several segments |
+| `labelScalesWithZoom` | `true` | `false` draws the label at the same size on screen at every zoom |
+| `curvature` | `max(24, length × 0.35)` | How far curved routes bend: `max(minimum, length × factor)` |
+| `lineScalesWithZoom` | `true` | `false` keeps width, dashes and dash speed in screen points at every zoom |
 
 ### Editing state, taps and drops
 

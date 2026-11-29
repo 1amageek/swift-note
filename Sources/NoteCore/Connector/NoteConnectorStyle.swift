@@ -60,13 +60,14 @@ public struct NoteConnectorStyle: Sendable, Hashable {
     /// limited to half of its shorter segment. Curved routes have no corners.
     public var cornerRadius: CGFloat
     public var color: Color
-    /// Line width in world units; connectors scale with the zoom like contents.
+    /// Line width, in world units (scaling with the zoom like contents) or in points on
+    /// screen when `lineScalesWithZoom` is false.
     public var lineWidth: CGFloat
-    /// Dash lengths in world units; empty for a solid line.
+    /// Dash lengths, in the same units as `lineWidth`; empty for a solid line.
     public var dash: [CGFloat]
-    /// How fast the dash pattern moves along the route from source to target, in world
-    /// units per second (Stage 3e CN-5); negative moves it toward the source, 0 keeps it
-    /// still. A solid line does not move.
+    /// How fast the dash pattern moves along the route from source to target, in the
+    /// same units as `lineWidth` per second (Stage 3e CN-5); negative moves it toward the
+    /// source, 0 keeps it still. A solid line does not move.
     public var dashSpeed: CGFloat
     public var sourceMark: EndMark
     public var targetMark: EndMark
