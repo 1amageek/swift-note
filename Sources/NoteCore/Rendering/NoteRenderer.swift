@@ -73,20 +73,30 @@ enum NoteRenderer {
         for fill in snapshot.connectorFills {
             context.fill(fill.path, with: .color(fill.color))
         }
+        let zoom = max(snapshot.viewport.zoom, 0.0001)
         for label in snapshot.connectorLabels {
-            let text = context.resolve(Text(label.text).font(label.font).foregroundStyle(label.color))
+            // A screen-sized label is drawn around its point at 1 / zoom, so its text keeps
+            // its size on screen.
+            var labelContext = context
+            var center = label.point
+            if !label.scalesWithZoom {
+                labelContext.translateBy(x: label.point.x, y: label.point.y)
+                labelContext.scaleBy(x: 1 / zoom, y: 1 / zoom)
+                center = .zero
+            }
+            let text = labelContext.resolve(Text(label.text).font(label.font).foregroundStyle(label.color))
             let limit = RenderSnapshot.ConnectorLabel.maximumSize
             let size = text.measure(in: limit)
             let textRect = CGRect(
-                x: label.point.x - size.width / 2, y: label.point.y - size.height / 2,
+                x: center.x - size.width / 2, y: center.y - size.height / 2,
                 width: size.width, height: size.height
             )
             if let background = label.background {
                 let box = textRect.insetBy(dx: -5, dy: -2)
-                context.fill(Path(roundedRect: box, cornerRadius: min(box.height / 2, 10)), with: .color(background))
+                labelContext.fill(Path(roundedRect: box, cornerRadius: min(box.height / 2, 10)), with: .color(background))
             }
             // Drawn in the rect it was measured in, so a wrapped label wraps the same way.
-            context.draw(text, in: textRect)
+            labelContext.draw(text, in: textRect)
         }
     }
 

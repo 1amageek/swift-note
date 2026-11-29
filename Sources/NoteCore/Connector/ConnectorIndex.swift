@@ -194,11 +194,14 @@ final class ConnectorIndex<ID: Hashable & Sendable> {
         if !joints.isEmpty {
             longest += max(hypot(source.width, source.height), hypot(target.width, target.height)) / 2
         }
-        let margin = ConnectorGeometry.controlDistance(longest) + ConnectorGeometry.markSize(style.lineWidth) + style.lineWidth
-        // The label box is centered on the route.
+        let margin = ConnectorGeometry.controlDistance(longest, style.curvature) + ConnectorGeometry.markSize(style.lineWidth) + style.lineWidth
+        // The label box is centered on the route. A label kept at its screen size is
+        // larger in world units when zoomed out: its box is counted at the default lowest
+        // zoom (a lower zoom limit can cull a label reaching farther).
+        let labelScale = style.labelScalesWithZoom ? 1 : 1 / RenderSnapshot.ConnectorLabel.lowestScreenSizedZoom
         let label = style.label == nil ? CGSize.zero : CGSize(
-            width: RenderSnapshot.ConnectorLabel.maximumSize.width / 2 + 5,
-            height: RenderSnapshot.ConnectorLabel.maximumSize.height / 2 + 2
+            width: (RenderSnapshot.ConnectorLabel.maximumSize.width / 2 + 5) * labelScale,
+            height: (RenderSnapshot.ConnectorLabel.maximumSize.height / 2 + 2) * labelScale
         )
         return union.insetBy(dx: -(margin + label.width), dy: -(margin + label.height))
     }

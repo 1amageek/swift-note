@@ -44,13 +44,19 @@ struct RenderSnapshot: Sendable {
     }
 
     struct ConnectorLabel: Sendable {
-        /// Largest box a label is laid out in, in world units.
+        /// Largest box a label is laid out in, in world units (in points on screen for a
+        /// label kept at its screen size).
         static let maximumSize = CGSize(width: 240, height: 60)
+        /// The zoom a screen-sized label's culling margin is counted at (the default lowest
+        /// zoom).
+        static let lowestScreenSizedZoom: CGFloat = 0.1
         let text: String
         let point: CGPoint
         let font: Font
         let color: Color
         let background: Color?
+        /// False keeps the text at its size on screen at every zoom.
+        let scalesWithZoom: Bool
 
         init(text: String, point: CGPoint, style: NoteConnectorStyle) {
             self.text = text
@@ -58,6 +64,7 @@ struct RenderSnapshot: Sendable {
             font = style.labelFont
             color = style.labelColor ?? style.color
             background = style.labelBackground
+            scalesWithZoom = style.labelScalesWithZoom
         }
     }
 

@@ -12,6 +12,34 @@ public struct NoteConnectorStyle: Sendable, Hashable {
         case orthogonal
     }
 
+    /// Where the label sits on a route of several segments (through joints, or an
+    /// orthogonal route with its stubs).
+    public enum LabelPlacement: Sendable, Hashable {
+        /// The middle of the middle segment.
+        case middleSegment
+        /// The middle of the longest segment.
+        case longestSegment
+    }
+
+    /// How far a curved route's controls reach from a segment's ends along their
+    /// directions: `max(minimum, length × factor)` of the segment.
+    public struct Curvature: Sendable, Hashable {
+        public var minimum: CGFloat
+        public var factor: CGFloat
+
+        public init(minimum: CGFloat, factor: CGFloat) {
+            self.minimum = minimum.isFinite ? max(0, minimum) : 0
+            self.factor = factor.isFinite ? max(0, factor) : 0
+        }
+
+        /// `max(24, length × 0.35)`.
+        public static let standard = Curvature(minimum: 24, factor: 0.35)
+
+        func controlDistance(_ length: CGFloat) -> CGFloat {
+            max(minimum, length * factor)
+        }
+    }
+
     public enum EndMark: Sendable, Hashable {
         case none
         case arrow
@@ -42,6 +70,13 @@ public struct NoteConnectorStyle: Sendable, Hashable {
     public var labelColor: Color?
     /// The rounded box behind the label; nil draws none.
     public var labelBackground: Color?
+    /// Where the label sits on a route of several segments.
+    public var labelPlacement: LabelPlacement
+    /// True draws the label in world units, scaling with the zoom like the line; false
+    /// keeps its text at the same size on screen at every zoom.
+    public var labelScalesWithZoom: Bool
+    /// How far curved routes bend.
+    public var curvature: Curvature
 
     public init(
         route: Route = .curved,
@@ -55,7 +90,10 @@ public struct NoteConnectorStyle: Sendable, Hashable {
         label: String? = nil,
         labelFont: Font = .caption,
         labelColor: Color? = nil,
-        labelBackground: Color? = .white
+        labelBackground: Color? = .white,
+        labelPlacement: LabelPlacement = .middleSegment,
+        labelScalesWithZoom: Bool = true,
+        curvature: Curvature = .standard
     ) {
         self.route = route
         self.cornerRadius = cornerRadius.isFinite ? max(0, cornerRadius) : 0
@@ -69,5 +107,8 @@ public struct NoteConnectorStyle: Sendable, Hashable {
         self.labelFont = labelFont
         self.labelColor = labelColor
         self.labelBackground = labelBackground
+        self.labelPlacement = labelPlacement
+        self.labelScalesWithZoom = labelScalesWithZoom
+        self.curvature = curvature
     }
 }

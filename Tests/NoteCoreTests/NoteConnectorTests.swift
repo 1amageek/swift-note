@@ -190,6 +190,65 @@ struct NoteConnectorTests {
         #expect(RenderSnapshot.ConnectorLabel(text: "x", point: .zero, style: NoteConnectorStyle(color: .blue, label: "x")).color == .blue, "the line color by default")
     }
 
+    @Test("The label sits on the middle segment by default, on the longest one when asked", .timeLimit(.minutes(1)))
+    func labelPlacement() {
+        let start = ConnectorGeometry.End(point: CGPoint(x: 0, y: 0), direction: CGVector(dx: 1, dy: 0))
+        let end = ConnectorGeometry.End(point: CGPoint(x: 230, y: 0), direction: CGVector(dx: -1, dy: 0))
+        // Segments of 10, 20 and 200.
+        let joints = [NoteJoint(CGPoint(x: 10, y: 0)), NoteJoint(CGPoint(x: 30, y: 0))]
+        let middle = ConnectorGeometry.shape(from: start, through: joints, to: end, style: NoteConnectorStyle(route: .straight))
+        #expect(middle.labelPoint == CGPoint(x: 20, y: 0))
+        let longest = ConnectorGeometry.shape(from: start, through: joints, to: end, style: NoteConnectorStyle(route: .straight, labelPlacement: .longestSegment))
+        #expect(longest.labelPoint == CGPoint(x: 130, y: 0))
+        let curved = ConnectorGeometry.shape(from: start, through: joints, to: end, style: NoteConnectorStyle(route: .curved, labelPlacement: .longestSegment))
+        #expect(curved.labelPoint.x > 30 && curved.labelPoint.x < 230, "on the curve over its longest chord: \(curved.labelPoint)")
+    }
+
+    @Test("A curve's controls reach max(minimum, length × factor) along the ends' directions", .timeLimit(.minutes(1)))
+    func curvature() {
+        func controls(_ curvature: NoteConnectorStyle.Curvature, length: CGFloat) -> (CGPoint, CGPoint)? {
+            let start = ConnectorGeometry.End(point: .zero, direction: CGVector(dx: 1, dy: 0))
+            let end = ConnectorGeometry.End(point: CGPoint(x: length, y: 0), direction: CGVector(dx: -1, dy: 0))
+            var result: (CGPoint, CGPoint)?
+            ConnectorGeometry.shape(from: start, to: end, style: NoteConnectorStyle(route: .curved, curvature: curvature)).line.forEach { element in
+                if case .curve(_, let c0, let c1) = element { result = (c0, c1) }
+            }
+            return result
+        }
+        #expect(controls(.standard, length: 100).map { $0.0 == CGPoint(x: 35, y: 0) && $0.1 == CGPoint(x: 65, y: 0) } == true)
+        #expect(controls(.standard, length: 40).map { $0.0 == CGPoint(x: 24, y: 0) } == true, "the minimum")
+        let wide = NoteConnectorStyle.Curvature(minimum: 50, factor: 0.4)
+        #expect(controls(wide, length: 100).map { $0.0 == CGPoint(x: 50, y: 0) && $0.1 == CGPoint(x: 50, y: 0) } == true)
+        #expect(controls(wide, length: 300).map { $0.0 == CGPoint(x: 120, y: 0) } == true)
+    }
+
+    @Test("A screen-sized label keeps its size at every zoom; a world label scales with it", .timeLimit(.minutes(1)))
+    func screenSizedLabel() {
+        // Red at a screen point 12 points right of a label centered at screen (60, 30),
+        // drawn at zoom 2: inside the box of a label that scales, outside one that does not.
+        func red(scales: Bool) -> Bool? {
+            let style = NoteConnectorStyle(label: "i", labelBackground: Color(red: 1, green: 0, blue: 0), labelScalesWithZoom: scales)
+            let snapshot = RenderSnapshot(
+                viewport: Viewport(offset: .zero, zoom: 2), connectorStrokes: [], connectorFills: [],
+                connectorLabels: [.init(text: "i", point: CGPoint(x: 30, y: 15), style: style)],
+                chunks: [], interaction: nil, layerFrames: [], placeholders: [], placeholderColor: .clear,
+                placeholderCornerRadius: 0, decoration: nil
+            )
+            let renderer = ImageRenderer(content: Canvas { context, _ in NoteRenderer.draw(snapshot, in: &context) }
+                .frame(width: 120, height: 60).background(Color.black))
+            renderer.scale = 1
+            guard let image = renderer.cgImage else { return nil }
+            var data = [UInt8](repeating: 0, count: 4)
+            guard let bitmap = CGContext(data: &data, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
+                                         space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+            bitmap.draw(image, in: CGRect(x: -72, y: -(CGFloat(image.height) - 1 - 30), width: CGFloat(image.width), height: CGFloat(image.height)))
+            return data[0] > 200 && data[1] < 60
+        }
+        #expect(red(scales: true) == true, "a world label's box is twice as wide at zoom 2")
+        #expect(red(scales: false) == false, "a screen-sized label's box keeps its width")
+        #expect(RenderSnapshot.ConnectorLabel(text: "x", point: .zero, style: NoteConnectorStyle(label: "x")).scalesWithZoom, "scales by default")
+    }
+
     @Test("Declared ports resolve and scale with the frame; standard ports always exist", .timeLimit(.minutes(1)))
     func ports() {
         let registry = PortRegistry<String>()

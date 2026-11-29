@@ -24,8 +24,8 @@ enum ConnectorGeometry {
         var segmentMiddles: [CGPoint]
     }
 
-    static func controlDistance(_ distance: CGFloat) -> CGFloat {
-        max(24, distance * 0.35)
+    static func controlDistance(_ distance: CGFloat, _ curvature: NoteConnectorStyle.Curvature = .standard) -> CGFloat {
+        curvature.controlDistance(distance)
     }
 
     static func markSize(_ lineWidth: CGFloat) -> CGFloat {
@@ -100,15 +100,19 @@ enum ConnectorGeometry {
         var arrival = last
         var departure = CGVector(dx: -first.dx, dy: -first.dy)
         var middles: [CGPoint] = []
+        // The length of the segment each middle belongs to (chords for curves), for
+        // `LabelPlacement.longestSegment`.
+        var lengths: [CGFloat] = []
         switch style.route {
         case .straight:
             addPolyline(points, cornerRadius: style.cornerRadius, to: &line)
             middles = zip(points, points.dropFirst()).map { CGPoint(x: ($0.x + $1.x) / 2, y: ($0.y + $1.y) / 2) }
+            lengths = zip(points, points.dropFirst()).map { hypot($1.x - $0.x, $1.y - $0.y) }
         case .curved:
             line.move(to: p0)
             for index in 0..<(points.count - 1) {
                 let a = points[index], b = points[index + 1]
-                let k = controlDistance(hypot(b.x - a.x, b.y - a.y))
+                let k = controlDistance(hypot(b.x - a.x, b.y - a.y), style.curvature)
                 let c0 = index == 0
                     ? CGPoint(x: a.x + d0.dx * k, y: a.y + d0.dy * k)
                     : control(joints[index - 1], outgoing: true, previous: points[index - 1], next: b)
@@ -117,6 +121,7 @@ enum ConnectorGeometry {
                     : control(joints[index], outgoing: false, previous: a, next: points[index + 2])
                 line.addCurve(to: b, control1: c0, control2: c1)
                 middles.append(cubic(a, c0, c1, b, 0.5))
+                lengths.append(hypot(b.x - a.x, b.y - a.y))
                 if index == 0 {
                     departure = unit(CGVector(dx: a.x - c0.x, dy: a.y - c0.y)) ?? departure
                 }
@@ -136,6 +141,7 @@ enum ConnectorGeometry {
                 let c1 = horizontal ? CGPoint(x: (s0.x + s1.x) / 2, y: s1.y) : CGPoint(x: s1.x, y: (s0.y + s1.y) / 2)
                 polyline += [c0, c1, s1]
                 middles = [CGPoint(x: (c0.x + c1.x) / 2, y: (c0.y + c1.y) / 2)]
+                lengths = [hypot(c1.x - c0.x, c1.y - c0.y)]
             } else {
                 // Direction the route arrives at each point in: it leaves the start along
                 // its port.
@@ -152,6 +158,7 @@ enum ConnectorGeometry {
                     if corner != a && corner != b { polyline.append(corner) }
                     polyline.append(b)
                     middles.append(midpoint(a, corner, b))
+                    lengths.append(hypot(corner.x - a.x, corner.y - a.y) + hypot(b.x - corner.x, b.y - corner.y))
                     let lastStart = corner != b ? corner : a
                     if let arriving = unit(CGVector(dx: b.x - lastStart.x, dy: b.y - lastStart.y)) {
                         incoming = arriving
@@ -167,7 +174,19 @@ enum ConnectorGeometry {
         let size = markSize(style.lineWidth)
         addMark(style.targetMark, at: p1, travelling: arrival, size: size, to: &marks)
         addMark(style.sourceMark, at: p0, travelling: departure, size: size, to: &marks)
-        let label = middles.isEmpty ? CGPoint(x: (p0.x + p1.x) / 2, y: (p0.y + p1.y) / 2) : middles[middles.count / 2]
+        let label: CGPoint
+        if middles.isEmpty {
+            label = CGPoint(x: (p0.x + p1.x) / 2, y: (p0.y + p1.y) / 2)
+        } else {
+            switch style.labelPlacement {
+            case .middleSegment:
+                label = middles[middles.count / 2]
+            case .longestSegment:
+                // The first of equally long segments.
+                let longest = lengths.indices.max { lengths[$0] < lengths[$1] || (lengths[$0] == lengths[$1] && $0 > $1) } ?? 0
+                label = middles[longest]
+            }
+        }
         return Shape(line: line, marks: marks, labelPoint: label, joints: joints.map(\.point), segmentMiddles: middles)
     }
 
