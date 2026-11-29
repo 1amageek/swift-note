@@ -762,13 +762,14 @@ struct NoteSurface<ID: Hashable & Sendable>: View {
                 drawing.strokes[at] = RenderSnapshot.ConnectorStroke(
                     path: Self.appending(shape.line, to: drawing.strokes[at].path),
                     color: style.color, lineWidth: style.lineWidth, dash: style.dash, dashSpeed: style.dashSpeed,
-                    scalesWithZoom: style.lineScalesWithZoom
+                    scalesWithZoom: style.lineScalesWithZoom,
+                    openArrows: drawing.strokes[at].openArrows + shape.openArrows
                 )
             } else {
                 strokeIndex[key] = drawing.strokes.count
                 drawing.strokes.append(.init(
                     path: shape.line, color: style.color, lineWidth: style.lineWidth, dash: style.dash, dashSpeed: style.dashSpeed,
-                    scalesWithZoom: style.lineScalesWithZoom
+                    scalesWithZoom: style.lineScalesWithZoom, openArrows: shape.openArrows
                 ))
             }
             if !shape.marks.isEmpty {

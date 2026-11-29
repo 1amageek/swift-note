@@ -44,7 +44,15 @@ public struct NoteConnectorStyle: Sendable, Hashable {
         case none
         case arrow
         case dot
+        /// Two strokes meeting at the end, drawn with the line's width and dash:
+        /// `openArrowLength` long (points on screen for a screen-sized line, else world
+        /// units), at most the last segment's length, each stroke reaching 0.55 of that
+        /// to the side.
+        case openArrow
     }
+
+    /// The length of an `openArrow` end mark.
+    public static let openArrowLength: CGFloat = 9
 
     public var route: Route
     /// Radius of the arcs that round the corners of straight routes through joints and

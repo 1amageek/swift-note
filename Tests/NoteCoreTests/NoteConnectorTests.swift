@@ -279,6 +279,52 @@ struct NoteConnectorTests {
         #expect(red(scales: false) == false, "2 points wide at every zoom")
     }
 
+    @Test("An open arrow is two strokes at the end, at most the last segment long, at a constant screen size for a screen-sized line", .timeLimit(.minutes(1)))
+    func openArrow() {
+        let start = ConnectorGeometry.End(point: .zero, direction: nil)
+        let end = ConnectorGeometry.End(point: CGPoint(x: 100, y: 0), direction: nil)
+        let shape = ConnectorGeometry.shape(from: start, through: [NoteJoint(CGPoint(x: 96, y: 0))], to: end, style: NoteConnectorStyle(route: .straight, targetMark: .openArrow))
+        #expect(shape.openArrows == [ConnectorGeometry.OpenArrow(tip: CGPoint(x: 100, y: 0), direction: CGVector(dx: 1, dy: 0), reach: 4)])
+        #expect(shape.marks.isEmpty, "not a filled mark")
+        let capped = ConnectorGeometry.openArrowPath(shape.openArrows[0], length: 9).boundingRect
+        #expect(abs(capped.minX - 96) < 0.001 && abs(capped.height - 4.4) < 0.001, "capped at the 4-unit segment: \(capped)")
+        // Drawn at zoom 2 toward screen (120, 30): leftmost red pixel at 120 - 9 for a
+        // screen-sized line, 120 - 18 for a world line.
+        func leftmost(scales: Bool) -> CGFloat? {
+            var line = Path()
+            line.move(to: CGPoint(x: 10, y: 15))
+            line.addLine(to: CGPoint(x: 60, y: 15))
+            let arrow = ConnectorGeometry.OpenArrow(tip: CGPoint(x: 60, y: 15), direction: CGVector(dx: 1, dy: 0), reach: 50)
+            let snapshot = RenderSnapshot(
+                viewport: Viewport(offset: .zero, zoom: 2),
+                connectorStrokes: [.init(path: line, color: Color(red: 1, green: 0, blue: 0), lineWidth: 1, dash: [], scalesWithZoom: scales, openArrows: [arrow])],
+                connectorFills: [], connectorLabels: [],
+                chunks: [], interaction: nil, layerFrames: [], placeholders: [], placeholderColor: .clear,
+                placeholderCornerRadius: 0, decoration: nil
+            )
+            let renderer = ImageRenderer(content: Canvas { context, _ in NoteRenderer.draw(snapshot, in: &context) }
+                .frame(width: 140, height: 60).background(Color.black))
+            renderer.scale = 1
+            guard let image = renderer.cgImage else { return nil }
+            let width = image.width, height = image.height
+            var data = [UInt8](repeating: 0, count: width * height * 4)
+            guard let bitmap = CGContext(data: &data, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
+                                         space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+            bitmap.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+            // Rows off the line (screen y 36 and below): only the arrow's wing is there.
+            var left: Int?
+            for row in 0..<height where row <= height - 1 - 34 {
+                for column in 0..<width where data[(row * width + column) * 4] > 120 {
+                    left = min(left ?? column, column)
+                }
+            }
+            return left.map(CGFloat.init)
+        }
+        let screen = leftmost(scales: false), world = leftmost(scales: true)
+        #expect(screen.map { abs($0 - 111) <= 2 } == true, "screen-sized: \(String(describing: screen))")
+        #expect(world.map { abs($0 - 102) <= 2 } == true, "world: \(String(describing: world))")
+    }
+
     @Test("The index rebuilds bounds when only a connector's curvature or screen sizing changes", .timeLimit(.minutes(1)))
     func boundsFollowStyle() {
         let contents = Self.contents(["a": CGRect(x: 0, y: 0, width: 50, height: 50), "b": CGRect(x: 300, y: 0, width: 50, height: 50)])

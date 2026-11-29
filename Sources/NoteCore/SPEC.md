@@ -825,7 +825,10 @@ R-CONN-3.
   dash speed in points on screen (end marks still scale); hit testing widens by the
   on-screen width and the culling margin counts it at zoom 0.1. Bounds, hit testing,
   insert handles and the accessory point use the same route and point; the index
-  rebuilds bounds when a connector's curvature or screen sizing changes.
+  rebuilds bounds when a connector's curvature, screen sizing or end marks change.
+  `EndMark.openArrow` draws two strokes meeting at the end with the line's width and
+  dash, `openArrowLength` (9) long, at most the last segment's length, each reaching
+  0.55 of that to the side; for a screen-sized line the length is in points on screen.
 - J-2: When exactly one connector is selected and nothing is active, its joints show
   handles and every segment shows an insert handle at its middle along the route;
   inserting a joint there leaves the route unchanged. Hit priority puts
@@ -869,7 +872,7 @@ R-CONN-3.
 | Editing a dragged content dropped every J-5 route | Only routes touching the edited content stop | `NoteJointTests.editingKeepsRoutes` |
 | The selection decoration built paths for every selected connector each pass | Only highlighted connectors near the visible region | Source review (C-2); no benchmark (per pass work no longer scales with the selection) |
 | Labels used a fixed white box and caption font (invisible with `.primary` in dark appearance), measured wrapped but drawn on one line | `labelFont`, `labelColor`, `labelBackground` (nil: no box); drawn in the measured rect | `NoteConnectorTests.labelStyle` (rejected a mutant that always draws the box) |
-| An app moving onto the note could not keep its connectors' look: labels at the middle of the longest segment, labels and lines at a constant size on screen, and curves bent by its own constants (2026-11-29) | J-1b `labelPlacement`, `labelScalesWithZoom`, `lineScalesWithZoom`, `curvature`; defaults keep the earlier look | `NoteConnectorTests.labelPlacement`, `.curvature`, `.screenSizedLabel`, `.screenSizedLine`, `.boundsFollowStyle` (each rejects a mutant: placement ignored, curvature ignored, label or line screen size ignored, bounds kept when only curvature changes) |
+| An app moving onto the note could not keep its connectors' look: labels at the middle of the longest segment, labels and lines at a constant size on screen, open arrows at the end of routes through joints, and curves bent by its own constants (2026-11-29) | J-1b `labelPlacement`, `labelScalesWithZoom`, `lineScalesWithZoom`, `curvature`, `EndMark.openArrow`; defaults keep the earlier look | `NoteConnectorTests.labelPlacement`, `.curvature`, `.screenSizedLabel`, `.screenSizedLine`, `.openArrow`, `.boundsFollowStyle` (each rejects a mutant: placement ignored, curvature ignored, label, line or arrow screen size ignored, bounds kept when only curvature changes) |
 | Dangling connectors attached to a deleted content were not deleted; a removed content's declared ports stayed | Both handled | `NoteConnectorTests.deletionIncludesDangling`, `.portsPruned` |
 | A joint release on a connector that is gone reported `committed: true` | `committed: false` | `NoteJointTests.releaseGoneConnector` |
 

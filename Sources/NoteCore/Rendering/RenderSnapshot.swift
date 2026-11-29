@@ -26,6 +26,8 @@ struct RenderSnapshot: Sendable {
         var dashSpeed: CGFloat = 0
         /// False: `lineWidth`, `dash` and `dashSpeed` are in points on screen.
         var scalesWithZoom = true
+        /// Open arrow end marks drawn with this stroke.
+        var openArrows: [ConnectorGeometry.OpenArrow] = []
 
         /// Whether the stroke moves: a dash with a speed.
         var isAnimated: Bool { dashSpeed != 0 && !dash.isEmpty }

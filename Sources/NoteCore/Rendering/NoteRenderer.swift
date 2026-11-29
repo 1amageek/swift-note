@@ -66,8 +66,12 @@ enum NoteRenderer {
             // A screen-sized stroke's width, dash and phase are points: in world units they
             // are divided by the zoom.
             let scale = stroke.scalesWithZoom ? 1 : screen
+            var path = stroke.path
+            for arrow in stroke.openArrows {
+                path.addPath(ConnectorGeometry.openArrowPath(arrow, length: NoteConnectorStyle.openArrowLength * scale))
+            }
             context.stroke(
-                stroke.path, with: .color(stroke.color),
+                path, with: .color(stroke.color),
                 style: StrokeStyle(
                     lineWidth: stroke.lineWidth * scale, lineCap: .round, lineJoin: .round,
                     dash: stroke.dash.map { $0 * scale }, dashPhase: stroke.dashPhase(at: time) * scale

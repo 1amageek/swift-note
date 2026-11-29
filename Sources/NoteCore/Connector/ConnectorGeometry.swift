@@ -11,9 +11,20 @@ enum ConnectorGeometry {
         var direction: CGVector?
     }
 
+    /// An `openArrow` end mark: drawn by the renderer, whose length may depend on the
+    /// zoom.
+    struct OpenArrow: Sendable, Equatable {
+        var tip: CGPoint
+        /// Unit direction the route travels into the tip.
+        var direction: CGVector
+        /// The length of the route's segment ending at the tip.
+        var reach: CGFloat
+    }
+
     struct Shape {
         var line: Path
         var marks: Path
+        var openArrows: [OpenArrow] = []
         var labelPoint: CGPoint
         /// Joint points, in route order.
         var joints: [CGPoint]
@@ -187,7 +198,17 @@ enum ConnectorGeometry {
                 label = middles[longest]
             }
         }
-        return Shape(line: line, marks: marks, labelPoint: label, joints: joints.map(\.point), segmentMiddles: middles)
+        var openArrows: [OpenArrow] = []
+        if style.targetMark == .openArrow {
+            let previous = points[points.count - 2]
+            openArrows.append(OpenArrow(tip: p1, direction: arrival, reach: hypot(p1.x - previous.x, p1.y - previous.y)))
+        }
+        if style.sourceMark == .openArrow {
+            openArrows.append(OpenArrow(tip: p0, direction: departure, reach: hypot(points[1].x - p0.x, points[1].y - p0.y)))
+        }
+        return Shape(
+            line: line, marks: marks, openArrows: openArrows, labelPoint: label, joints: joints.map(\.point), segmentMiddles: middles
+        )
     }
 
     /// Adds a polyline from its first point, skipping repeated points, with each corner
@@ -271,7 +292,23 @@ enum ConnectorGeometry {
         case .dot:
             let radius = size * 0.35
             path.addEllipse(in: CGRect(x: tip.x - radius, y: tip.y - radius, width: radius * 2, height: radius * 2))
+        case .openArrow:
+            // Drawn by the renderer (`openArrowPath`).
+            return
         }
+    }
+
+    /// The two strokes of an open arrow `length` long, at most its segment's length.
+    static func openArrowPath(_ arrow: OpenArrow, length: CGFloat) -> Path {
+        let back = min(length, arrow.reach)
+        guard back > 0, back.isFinite else { return Path() }
+        let wing = back * 0.55
+        let base = CGPoint(x: arrow.tip.x - arrow.direction.dx * back, y: arrow.tip.y - arrow.direction.dy * back)
+        var path = Path()
+        path.move(to: CGPoint(x: base.x - arrow.direction.dy * wing, y: base.y + arrow.direction.dx * wing))
+        path.addLine(to: arrow.tip)
+        path.addLine(to: CGPoint(x: base.x + arrow.direction.dy * wing, y: base.y - arrow.direction.dx * wing))
+        return path
     }
 
     static func center(_ frame: CGRect) -> CGPoint {
