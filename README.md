@@ -202,6 +202,17 @@ A merge keeps every text of its cells in its top-left cell, follows row and colu
 insertion and removal, and lies in the header rows or in the body rows. Tables saved
 before merges existed open unchanged.
 
+Every table declares a port at the middle of each row's sides
+(`NoteTable.port(row:side:)`), so connectors can link rows. To keep the app's own handles
+on a table as well, add them to the table's declaration:
+
+```swift
+@Environment(\.noteContentPorts) private var declarePorts
+
+NoteTable(content: $table)
+    .environment(\.noteContentPorts, declarePorts?.appending { size in handles(in: size) })
+```
+
 ### Viewport
 
 ```swift

@@ -28,6 +28,19 @@ public struct NotePortsAction: Sendable, Equatable {
     public func callAsFunction(_ ports: [NotePort], size: CGSize) {
         action(ports, size)
     }
+
+    /// The same declaration with the app's own ports added to every declaration, for a
+    /// content made of a view that declares ports itself (a `NoteTable`'s rows) and the
+    /// app's handles: `.environment(\.noteContentPorts, declarePorts?.appending { size in
+    /// handles(in: size) })` around that view. `ports` gets the size of each declaration
+    /// and returns positions at that size. Equal to `self`: it declares for the same
+    /// content.
+    public func appending(_ ports: @escaping @MainActor @Sendable (CGSize) -> [NotePort]) -> NotePortsAction {
+        let action = self.action
+        return NotePortsAction(owner: owner, id: id) { list, size in
+            action(list + ports(size), size)
+        }
+    }
 }
 
 extension EnvironmentValues {

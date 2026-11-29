@@ -737,6 +737,10 @@ connection drag of R-FLOW-2 in its undirected form.
   midpoints) and `center`. A content view can declare more through the environment
   action `noteContentPorts` (content-local positions with an outward direction);
   `NoteTable` declares `NoteTable.port(row:side:)` for every row on both sides.
+- A declaration replaces the content's previous one. A content whose view declares ports
+  itself and whose app declares more (a table with the app's handles) puts
+  `noteContentPorts.appending(_:)` around that view: every declaration then carries the
+  app's ports too, computed for the declared size.
 - An endpoint names a port or none. With none, the connector attaches where the line
   between the two contents' centers leaves the content's frame. A named port that is
   not known (not declared yet or no longer) attaches like none.
