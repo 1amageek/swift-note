@@ -496,9 +496,14 @@ NSTextLayoutManager.h advises for UI text). The display draws its layout
 fragments into a `Canvas` (works inside Canvas symbols, verified by a probe),
 the fit request uses its `usageBoundsForTextContainer`, and the live editor is an
 `NSTextView` / `UITextView` created with `init(usingTextLayoutManager: true)` and
-the same settings, which requests its fit from its own
-`usageBoundsForTextContainer` while typing (Apple documents that property as the
-one views observe to trigger a resize). Return inserts a line break (a vertical
+the same settings. While typing, the macOS editor requests its fit from its own
+`usageBoundsForTextContainer` (Apple documents that property as the one views observe
+to trigger a resize). The iOS editor measures the typed text with a separate
+`NoteTextLayout` of the same font, alignment and width: a non-scrolling `UITextView`
+sets its container to its own height, so its own layout holds only the lines that fit
+the old height. It also keeps its container unbounded in height (`layoutSubviews`), so
+the last line of a fitting box, a fraction of a point taller than the pixel-rounded
+height, is laid out; the view's bounds clip a fixed box's overflow and it does not scroll. Return inserts a line break (a vertical
 `TextField` submits on macOS; `TextEditor` keeps 5 pt padding).
 
 Verified (`NoteTextFontTests`, `NoteTextLineBreakTests`):
@@ -510,6 +515,8 @@ Verified (`NoteTextFontTests`, `NoteTextLineBreakTests`):
 | Editor uses TextKit 2 before and after drawing | `textLayoutManager != nil` |
 | Font size change 13 → 26 pt on a fitHeight box | height 32 → 60, equal to the editor's layout |
 | Return in `.fixed`, `.fitHeight`, `.fitSize` | inserts a line break; fitting boxes grow to two lines |
+| iOS: typing into a `.fitHeight` box in a note (`NoteIOSTextEditorSizingTests`) | the box grows with each wrapped line; the editor's own lines fill its bounds, the last line is laid out; no layout pending once idle. Fails with the unbounded container removed |
+| iOS: typing past the bottom of a `.fixed` box | frame unchanged, content offset zero (no scroll to the caret) |
 
 `NoteFitAction` is `Equatable` by (note, content), so rebuilding a content's view
 does not invalidate a display whose text did not change. Typing (release,

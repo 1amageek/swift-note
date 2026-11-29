@@ -7,9 +7,11 @@ import SwiftUI
 ///
 /// Both platform views are created with `init(usingTextLayoutManager: true)`, so they use
 /// TextKit 2 explicitly; the code reads `textContainer` and `textLayoutManager`, never
-/// `layoutManager`. While typing, a fitting box requests the size the editor's
-/// `usageBoundsForTextContainer` reports, which Apple documents as the property views
-/// observe to trigger a resize.
+/// `layoutManager`. While typing, a fitting box requests the size of the typed text: on
+/// macOS the editor's own `usageBoundsForTextContainer` (the property Apple documents views
+/// observe to trigger a resize); on iOS a separate `NoteTextLayout` with the same settings,
+/// because a non-scrolling `UITextView` keeps its container as tall as itself (SPEC.md,
+/// Text layout with TextKit 2).
 /// Keys a text editor reports to its owner before handling them itself: Escape, Tab,
 /// Shift-Tab and Return (Stage 3i UI-7).
 public enum NoteTextCommand: Sendable, Hashable {

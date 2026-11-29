@@ -78,7 +78,57 @@ struct NoteIOSTextEditorSizingTests {
             let manager = try #require(textView.textLayoutManager)
             let viewport = try #require(manager.textViewportLayoutController.viewportRange)
             #expect(manager.offset(from: viewport.endLocation, to: manager.documentRange.endLocation) == 0, "step \(step): the last line is shown; viewport \(manager.offset(from: manager.documentRange.location, to: viewport.location))..<\(manager.offset(from: manager.documentRange.location, to: viewport.endLocation)) of \(manager.offset(from: manager.documentRange.location, to: manager.documentRange.endLocation)); bounds \(textView.bounds); container \(textView.textContainer.size)")
+            // The editor's own layout (not the separate measurement): every line it laid
+            // out lies inside its bounds, and together they fill them.
+            var lastLineBottom: CGFloat = 0
+            manager.enumerateTextLayoutFragments(from: manager.documentRange.location, options: [.ensuresLayout]) { fragment in
+                lastLineBottom = max(lastLineBottom, fragment.layoutFragmentFrame.maxY)
+                return true
+            }
+            #expect(lastLineBottom <= textView.bounds.height + 0.5, "step \(step): last line ends at \(lastLineBottom), editor \(textView.bounds.height)")
+            #expect(abs(lastLineBottom - textView.bounds.height) < 1, "step \(step): the editor's lines \(lastLineBottom) fill it \(textView.bounds.height)")
         }
+        // Idle: the container keeps its height, so layout does not run again and again.
+        RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+        #expect(textView.textContainer.size.height == .greatestFiniteMagnitude)
+        #expect(!textView.layer.needsLayout(), "no layout pending once idle")
+        textView.layoutIfNeeded()
+        #expect(!textView.layer.needsLayout(), "a layout pass does not schedule another")
+    }
+
+    @Observable
+    final class FixedBoard {
+        var text = "One line"
+        var editing: String? = "t"
+    }
+
+    struct FixedBoardView: View {
+        @Bindable var board: FixedBoard
+        var body: some View {
+            Note(editing: $board.editing) {
+                NoteContents([Item(id: "t", frame: CGRect(x: 20, y: 20, width: 200, height: 24))], frame: \.frame) { _ in
+                    NoteTextBox(text: $board.text, font: .system(size: 13), insets: EdgeInsets(top: 4, leading: 6, bottom: 4, trailing: 6), sizing: .fixed)
+                }
+                .editable { _ in true }
+            }
+        }
+    }
+
+    @Test("A fixed text box typed past its bottom keeps its frame and shows its first lines, as the display does")
+    func fixedBoxOverflow() throws {
+        let board = FixedBoard()
+        let (window, root) = NoteIOSInputTests.host(FixedBoardView(board: board))
+        defer { window.isHidden = true }
+        RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+        let textView = try #require(Self.textView(in: root))
+        let height = textView.bounds.height
+        textView.insertText(" and much more text that wraps onto a second and a third line")
+        RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+        root.layoutIfNeeded()
+        #expect(abs(textView.bounds.height - height) < 0.5, "the frame does not grow: \(textView.bounds.height)")
+        #expect(textView.contentOffset == .zero, "no scroll to the caret: \(textView.contentOffset)")
+        #expect(!textView.isScrollEnabled)
+        #expect(!textView.layer.needsLayout(), "no layout pending once idle")
     }
 }
 #endif
