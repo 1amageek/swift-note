@@ -70,6 +70,15 @@ struct NoteTextEditor: NSViewRepresentable {
             storage.setAttributes(attributes, range: NSRange(location: 0, length: storage.length))
         }
         view.typingAttributes = attributes
+        // `.autocorrectionDisabled()` turns off spelling correction and checking (for
+        // text that is not prose, such as code or formulas).
+        // Otherwise the text view keeps the user's own settings.
+        if environment.autocorrectionDisabled,
+           view.isContinuousSpellCheckingEnabled || view.isAutomaticSpellingCorrectionEnabled || view.isAutomaticTextReplacementEnabled {
+            view.isContinuousSpellCheckingEnabled = false
+            view.isAutomaticSpellingCorrectionEnabled = false
+            view.isAutomaticTextReplacementEnabled = false
+        }
         if let container = view.textContainer {
             container.widthTracksTextView = style.wraps
             if !style.wraps {
@@ -200,6 +209,17 @@ struct NoteTextEditor: UIViewRepresentable {
             storage.setAttributes(attributes, range: NSRange(location: 0, length: storage.length))
         }
         view.typingAttributes = attributes
+        // `.autocorrectionDisabled()` turns off correction and spell checking (for text that
+        // is not prose, such as code or formulas). Applied when changed, so an edit in
+        // progress keeps its keyboard.
+        let correction: UITextAutocorrectionType = environment.autocorrectionDisabled ? .no : .default
+        if view.autocorrectionType != correction {
+            view.autocorrectionType = correction
+            view.spellCheckingType = environment.autocorrectionDisabled ? .no : .default
+            view.smartQuotesType = environment.autocorrectionDisabled ? .no : .default
+            view.smartDashesType = environment.autocorrectionDisabled ? .no : .default
+            view.autocapitalizationType = environment.autocorrectionDisabled ? .none : .sentences
+        }
         view.textContainer.widthTracksTextView = style.wraps
         if !style.wraps {
             view.textContainer.size = CGSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)

@@ -35,6 +35,21 @@ struct NoteIOSTextEditorSizingTests {
 
     struct Item: Identifiable { let id: String; var frame: CGRect }
 
+    @Test("`.autocorrectionDisabled()` turns off correction and spell checking; without it the defaults stay")
+    func autocorrection() throws {
+        let style = NoteTextStyle(font: .body, color: nil, alignment: .leading, insets: EdgeInsets(), prompt: "", sizing: .fixed)
+        for disabled in [true, false] {
+            let editor = NoteTextEditor(text: .constant("\\frac{a}{b}"), style: style)
+                .autocorrectionDisabled(disabled)
+                .frame(width: 200, height: 40)
+            let (window, root) = NoteIOSInputTests.host(editor)
+            defer { window.isHidden = true }
+            let textView = try #require(Self.textView(in: root))
+            #expect(textView.autocorrectionType == (disabled ? .no : .default), "disabled \(disabled)")
+            #expect(textView.spellCheckingType == (disabled ? .no : .default), "disabled \(disabled)")
+        }
+    }
+
     @Observable
     final class Board {
         var frame = CGRect(x: 20, y: 20, width: 300, height: 24)

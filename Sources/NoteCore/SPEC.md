@@ -517,6 +517,7 @@ Verified (`NoteTextFontTests`, `NoteTextLineBreakTests`):
 | Return in `.fixed`, `.fitHeight`, `.fitSize` | inserts a line break; fitting boxes grow to two lines |
 | iOS: typing into a `.fitHeight` box in a note (`NoteIOSTextEditorSizingTests`) | the box grows with each wrapped line; the editor's own lines fill its bounds, the last line is laid out; no layout pending once idle. Fails with the unbounded container removed |
 | iOS: typing past the bottom of a `.fixed` box | frame unchanged, content offset zero (no scroll to the caret) |
+| `.autocorrectionDisabled()` around a text box or editor | correction and spell checking off (iOS: `autocorrectionType`, `spellCheckingType` `.no`; macOS: continuous spell checking, correction and replacement off); without it the platform defaults stay |
 
 `NoteFitAction` is `Equatable` by (note, content), so rebuilding a content's view
 does not invalidate a display whose text did not change. Typing (release,
