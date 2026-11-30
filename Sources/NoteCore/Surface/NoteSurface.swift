@@ -657,25 +657,6 @@ struct NoteSurface<ID: Hashable & Sendable>: View {
 
     // MARK: - Connectors
 
-    /// The nearest handle (a port drawn by its content) of a connectable content within
-    /// the handle size of a screen point, front-most content first (K-1).
-    private func declaredPort(at screenPoint: CGPoint, world: CGPoint, viewport: Viewport) -> (ID, String)? {
-        let reach = configuration.handleSize / viewport.zoom
-        let probe = CGRect(x: world.x - reach, y: world.y - reach, width: reach * 2, height: reach * 2)
-        for position in index.positions(intersecting: probe).reversed() {
-            let id = index.ids[position]
-            guard id != state.editing else { continue }
-            let (contentSource, offset) = source(position)
-            guard contentSource.isConnectable(at: offset) else { continue }
-            let hit = state.ports.handles(of: id, frame: index.frames[position], angle: angle(id))
-                .map { (name: $0.name, distance: hypot($0.point.x - world.x, $0.point.y - world.y) * viewport.zoom) }
-                .filter { $0.distance <= configuration.handleSize }
-                .min { $0.distance < $1.distance }
-            if let hit { return (id, hit.name) }
-        }
-        return nil
-    }
-
     /// The only selected connector and its shape, when it is present.
     private func selectedConnectorShape(selection: Set<ID>) -> (ConnectorRecord<ID>, ConnectorGeometry.Shape)? {
         guard selection.count == 1, let id = selection.first, let position = connectors.positionByID[id] else { return nil }
@@ -1153,8 +1134,8 @@ struct NoteSurface<ID: Hashable & Sendable>: View {
         let frames = index.frames
         let positionByID = index.positionByID
 
-        if !additive, let (id, name) = declaredPort(at: screenPoint, world: world, viewport: viewport) {
-            state.pressPort(NoteEndpoint(id, port: name), at: world, isConnectable: true, declared: true)
+        if !additive, let port = targeting.declaredPort(at: world, zoom: viewport.zoom, editing: state.editing) {
+            state.pressPort(port, at: world, isConnectable: true, declared: true)
             return
         }
         // CN-2: border and content start areas, selected or not.

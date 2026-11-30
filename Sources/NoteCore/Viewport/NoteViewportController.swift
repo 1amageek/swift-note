@@ -18,21 +18,37 @@ public final class NoteViewportController<ID: Hashable & Sendable> {
     @ObservationIgnored private weak var state: SurfaceState<ID>?
     @ObservationIgnored private weak var index: ContentIndex<ID>?
     @ObservationIgnored private var limits: ClosedRange<CGFloat> = 0.1...4
+    /// Changes when the controller is attached to another note's state, so a view that
+    /// read the viewport before (and so observed no state) reads it again.
+    private var attachment = 0
 
     public init() {}
 
-    /// The live viewport, observable on every change (V-4); the identity viewport while
-    /// the controller is not attached.
-    public var viewport: Viewport { state?.viewport ?? Viewport() }
+    /// The live viewport, observable on every change (V-4), also by a view that read it
+    /// before the note attached the controller; the identity viewport while the
+    /// controller is not attached.
+    public var viewport: Viewport {
+        _ = attachment
+        return state?.viewport ?? Viewport()
+    }
 
     /// True while the user or an animation moves the viewport (V-4).
-    public var isMoving: Bool { state?.isViewportMoving ?? false }
+    public var isMoving: Bool {
+        _ = attachment
+        return state?.isViewportMoving ?? false
+    }
 
     /// The note's size in points; zero while not attached.
-    public var size: CGSize { state?.surfaceSize ?? .zero }
+    public var size: CGSize {
+        _ = attachment
+        return state?.surfaceSize ?? .zero
+    }
 
     func attach(state: SurfaceState<ID>, index: ContentIndex<ID>, limits: ClosedRange<CGFloat>) {
-        self.state = state
+        if self.state !== state {
+            self.state = state
+            attachment &+= 1
+        }
         self.index = index
         self.limits = limits
     }
@@ -68,11 +84,7 @@ public final class NoteViewportController<ID: Hashable & Sendable> {
     /// size yet.
     @discardableResult
     public func fit(_ ids: Set<ID>? = nil, padding: CGFloat = 40, animation: NoteViewportAnimation? = nil) -> Bool {
-        guard let state, let index else { return false }
-        let positions = ids.map { $0.compactMap { index.positionByID[$0] } } ?? Array(0..<index.count)
-        guard let first = positions.first else { return false }
-        let bounds = positions.dropFirst().reduce(index.bounds[first]) { $0.union(index.bounds[$1]) }
-        guard let target = Self.fitting(bounds, in: state.surfaceSize, padding: padding, limits: limits) else { return false }
+        guard let state, let target = viewport(fitting: ids, padding: padding) else { return false }
         state.moveViewport(to: target, animation: animation)
         return true
     }
@@ -81,16 +93,40 @@ public final class NoteViewportController<ID: Hashable & Sendable> {
     @discardableResult
     public func center(on id: ID, zoom: CGFloat? = nil, animation: NoteViewportAnimation? = nil) -> Bool {
         guard let state, let index, let position = index.positionByID[id] else { return false }
-        let size = state.surfaceSize
-        guard size.width > 0, size.height > 0 else { return false }
-        let scale = min(max(zoom ?? state.viewport.zoom, limits.lowerBound), limits.upperBound)
         let frame = index.frames[position]
-        let target = Viewport(
-            offset: CGPoint(x: size.width / 2 - frame.midX * scale, y: size.height / 2 - frame.midY * scale),
-            zoom: scale
-        )
+        guard let target = viewport(centeredOn: CGPoint(x: frame.midX, y: frame.midY), zoom: zoom) else { return false }
         state.moveViewport(to: target, animation: animation)
         return true
+    }
+
+    /// The viewport that shows the given contents (all when nil), by their rotated bounds,
+    /// centered (V-7): at `zoom` when given (`padding` is then not used), else at the
+    /// largest zoom at which they fit with `padding` points around them; the zoom clamped to the limits. It moves
+    /// nothing: `fit` moves to it, and `set` moves to it with a zoom the app chose. Nil
+    /// when none of the contents is present, the note has no size yet, or `zoom` is not
+    /// finite and positive.
+    public func viewport(fitting ids: Set<ID>? = nil, padding: CGFloat = 40, zoom: CGFloat? = nil) -> Viewport? {
+        guard let state, let index else { return nil }
+        let positions = ids.map { $0.compactMap { index.positionByID[$0] } } ?? Array(0..<index.count)
+        guard let first = positions.first else { return nil }
+        let bounds = positions.dropFirst().reduce(index.bounds[first]) { $0.union(index.bounds[$1]) }
+        guard let zoom else { return Self.fitting(bounds, in: state.surfaceSize, padding: padding, limits: limits) }
+        return viewport(centeredOn: CGPoint(x: bounds.midX, y: bounds.midY), zoom: zoom)
+    }
+
+    /// The viewport with the world point `point` at the middle of the note (V-7), at
+    /// `zoom` or the current zoom, clamped to the limits. It moves nothing. Nil while the
+    /// note has no size, or when `point` or `zoom` is not finite (`zoom` must be positive).
+    public func viewport(centeredOn point: CGPoint, zoom: CGFloat? = nil) -> Viewport? {
+        guard let state, point.x.isFinite, point.y.isFinite else { return nil }
+        if let zoom, !(zoom.isFinite && zoom > 0) { return nil }
+        let size = state.surfaceSize
+        guard size.width > 0, size.height > 0 else { return nil }
+        let scale = min(max(zoom ?? state.viewport.zoom, limits.lowerBound), limits.upperBound)
+        return Viewport(
+            offset: CGPoint(x: size.width / 2 - point.x * scale, y: size.height / 2 - point.y * scale),
+            zoom: scale
+        )
     }
 
     /// The viewport that shows `bounds` with `padding` points around it in `size`, at the

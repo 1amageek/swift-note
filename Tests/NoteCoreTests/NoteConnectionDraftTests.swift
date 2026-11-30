@@ -1,4 +1,5 @@
 import CoreGraphics
+import Observation
 import SwiftUI
 import Testing
 @testable import NoteCore
@@ -135,6 +136,48 @@ struct NoteConnectionDraftTests {
         #expect(content.startArea(at: CGPoint(x: 50, y: -6), zoom: 1, editing: nil) == nil, "off the content")
     }
 
+    @Test("A press starts at the declared handle port within the handle size, else at the start area (CN-7)")
+    func startAtPort() {
+        var declaration = NoteDeclaration<String>()
+        NoteContents([Item(id: "a", frame: CGRect(x: 0, y: 0, width: 100, height: 60))], frame: \.frame) { _ in EmptyView() }
+            .connectable(start: .border) { _ in true }._declare(into: &declaration)
+        let index = ContentIndex<String>(cellSize: 64)
+        index.sync(declaration.sources, cellSize: 64)
+        Self.retained.append(index)
+        let ports = PortRegistry<String>()
+        ports.declare("a", ports: [NotePort("out", position: CGPoint(x: 100, y: 30), direction: .trailing, isHandle: true)], size: CGSize(width: 100, height: 60))
+        let targeting = ConnectionTargeting(index: index, sources: declaration.sources, ports: ports, rule: { _ in true }, handleSize: 8)
+        #expect(targeting.start(at: CGPoint(x: 104, y: 30), zoom: 1, editing: nil) == NoteEndpoint("a", port: "out"), "at the handle")
+        #expect(targeting.start(at: CGPoint(x: 50, y: 2), zoom: 1, editing: nil) == NoteEndpoint("a"), "on the border band")
+        #expect(targeting.start(at: CGPoint(x: 50, y: 30), zoom: 1, editing: nil) == nil, "the middle")
+        #expect(targeting.start(at: CGPoint(x: 112, y: 30), zoom: 1, editing: nil) == nil, "12 points off the handle at zoom 1")
+        #expect(targeting.start(at: CGPoint(x: 112, y: 30), zoom: 0.5, editing: nil) == NoteEndpoint("a", port: "out"), "6 screen points at 0.5")
+        #expect(targeting.start(at: CGPoint(x: 104, y: 30), zoom: 1, editing: "a") == nil, "the edited content")
+        #expect(NoteConnectionController<String>().source(at: CGPoint(x: 104, y: 30)) == nil, "not attached")
+    }
+
+    @Test("A reader of the draft from before the note attached the controller hears the draft (CN-3)")
+    func observedBeforeAttachment() {
+        let controller = NoteConnectionController<String>()
+        final class Flag: @unchecked Sendable { var fired = false }
+        let attached = Flag()
+        withObservationTracking { _ = controller.draft } onChange: { attached.fired = true }
+        let state = SurfaceState<String>()
+        controller.attach(state: state, targeting: Self.targeting(start: .ports, target: .content), isPresent: { _ in true })
+        #expect(attached.fired, "attaching tells the reader to read again")
+
+        let drafted = Flag()
+        withObservationTracking { _ = controller.draft } onChange: { drafted.fired = true }
+        #expect(controller.begin(from: NoteEndpoint("a"), at: .zero))
+        #expect(drafted.fired && controller.draft?.source == NoteEndpoint("a"))
+
+        // Attaching again to the same state (every note update) changes nothing.
+        let again = Flag()
+        withObservationTracking { _ = controller.draft } onChange: { again.fired = true }
+        controller.attach(state: state, targeting: Self.targeting(start: .ports, target: .content), isPresent: { _ in true })
+        #expect(!again.fired)
+    }
+
     @Test("Target areas: anywhere, only at ports, only along the border (CN-2)")
     func targetAreas() {
         let source = NoteEndpoint("a")
@@ -149,6 +192,30 @@ struct NoteConnectionDraftTests {
         #expect(border.target(from: source, at: middle, zoom: 1) == nil)
         #expect(border.target(from: source, at: nearTop, zoom: 1)?.endpoint == NoteEndpoint("b"), "on the border, away from ports")
         #expect(border.target(from: NoteEndpoint("b"), at: nearTop, zoom: 1)?.accepted == false, "the rule judges")
+    }
+
+    @Test("A port the content declares is the target before a standard port at the same point (CN-2)")
+    func declaredPortFirst() {
+        var declaration = NoteDeclaration<String>()
+        NoteContents([Item(id: "b", frame: CGRect(x: 200, y: 0, width: 100, height: 60))], frame: \.frame) { _ in EmptyView() }
+            .connectable { _ in true }._declare(into: &declaration)
+        let index = ContentIndex<String>(cellSize: 64)
+        index.sync(declaration.sources, cellSize: 64)
+        Self.retained.append(index)
+        let ports = PortRegistry<String>()
+        // "in" sits where the standard leading port is; "low" is 6 below it.
+        ports.declare("b", ports: [
+            NotePort("in", position: CGPoint(x: 0, y: 30), direction: .leading, isHandle: true),
+            NotePort("low", position: CGPoint(x: 0, y: 36), direction: .leading, isHandle: true),
+        ], size: CGSize(width: 100, height: 60))
+        let targeting = ConnectionTargeting(index: index, sources: declaration.sources, ports: ports, rule: { _ in true }, handleSize: 8)
+        let source = NoteEndpoint("a")
+        #expect(targeting.target(from: source, at: CGPoint(x: 203, y: 30), zoom: 1)?.endpoint == NoteEndpoint("b", port: "in"))
+        // Nearer the standard leading port than "low", but "low" is declared and in reach.
+        #expect(targeting.target(from: source, at: CGPoint(x: 203, y: 31), zoom: 1)?.endpoint == NoteEndpoint("b", port: "in"))
+        #expect(targeting.target(from: source, at: CGPoint(x: 203, y: 35), zoom: 1)?.endpoint == NoteEndpoint("b", port: "low"))
+        // Near the standard top port with no declared port in reach: the standard port.
+        #expect(targeting.target(from: source, at: CGPoint(x: 250, y: 2), zoom: 1)?.endpoint == NoteEndpoint("b", port: NotePort.top))
     }
 
     // MARK: - Geometry (CN-1)

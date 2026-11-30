@@ -1314,7 +1314,8 @@ R-VIEW-5, R-VIEW-6, R-EVT-2.
   the target. A new command replaces a running animation, starting from the current
   viewport; a user pan or zoom stops it where it is.
 - V-4 (R-VIEW-5): `viewport` is the live viewport and `isMoving` is true while the user
-  or an animation moves it; both are observable on every change. The app's viewport
+  or an animation moves it; both are observable on every change, also by a reader from
+  before the note attached the controller. The app's viewport
   binding is still written once, when the motion ends.
 - V-5 (R-EVT-2): `NoteInteractionEvent.Kind.viewport` begins when the viewport starts
   moving (user or animation) and ends, committed, when it has been still for the idle
@@ -1322,11 +1323,19 @@ R-VIEW-5, R-VIEW-6, R-EVT-2.
 - V-6 (R-VIEW-6): `NoteConfiguration.allowsPan` and `allowsZoom` turn off the user's pan
   and zoom (scroll, magnify, two fingers); commands still move the viewport. Fit is only
   requested by the app (no user operation fits), so it needs no switch.
+- V-7: `viewport(fitting:padding:zoom:)` and `viewport(centeredOn:zoom:)` return the
+  viewport a command would move to, and move nothing: the given contents (all when nil)
+  by their rotated bounds, centered, at `zoom` when given (padding unused) or else at the
+  fitting zoom of V-2; a world point centered at `zoom` or the current zoom. The zoom is
+  clamped to the limits. Nil when no given content is present, the note has no size, a
+  point is not finite, or `zoom` is not finite and positive. `fit` and `center` move to
+  these viewports; an app moves to one with `set`, for example after checking a zoom it
+  must not have clamped.
 
 | Contract | Evidence |
 |---|---|
 | V-3..V-5 motion lifecycle | TLA+ model `Verification/Viewport` before implementation |
-| V-1, V-2 command results; V-3 curve end and replacement | unit tests on the controller |
+| V-1, V-2 command results; V-3 curve end and replacement; V-7 targets | unit tests on the controller |
 | On a real `Note`: fit, center, animated set reaching its target, user scroll stopping an animation, events, switches | window tests |
 
 ## Stage 3c verification (2026-11-28)
@@ -1423,11 +1432,14 @@ R-FLOW-1, R-FLOW-2, R-FLOW-3 (package F-2), R-FLOW-5. Layout (R-FLOW-4) is Flow 
   no port: the end attaches at the border (CN-1). Target areas: `.content` (the default:
   anywhere on the content or within the handle size of it, at the nearest port within
   reach or else the border); `.ports` (only within reach of a port); `.border` (only within
-  the border band; at the nearest port within reach or else the border). Press priority:
+  the border band; at the nearest port within reach or else the border). When ports the
+  content declares are within reach, the nearest of them is the target, before any
+  standard port (which may sit at the same point). Press priority:
   joint handles, resize handles, ports, start areas, contents, connectors.
 - CN-3 (R-FLOW-2): `NoteConnectionController`, attached with `.noteConnectionController`,
   exposes the draft (`draft`: source, location, target, whether the rule accepts it,
-  whether the app drives it; observable) and lets the app drive one: `begin(from:at:)`,
+  whether the app drives it; observable, also by a reader from before the note attached
+  the controller) and lets the app drive one: `begin(from:at:)`,
   `move(to:)`, `end()`, `cancel()`, all in world coordinates. `begin` fails (false, no
   change) unless no interaction is active, the source is present, connectable and not
   edited, and the note is not read-only. `move` resolves the target by CN-2's target areas
@@ -1448,11 +1460,19 @@ R-FLOW-1, R-FLOW-2, R-FLOW-3 (package F-2), R-FLOW-5. Layout (R-FLOW-4) is Flow 
 - CN-6 (R-FLOW-4): `NoteEdit.arrange(changes, routes:)` reports contents moved by a layout,
   each by its own translation, as one edit; `routes` resets the joints of connectors
   attached to moved contents.
+- CN-7 (R-FLOW-2): `NoteConnectionController.source(at:)` returns where a press at a world
+  point would start a draft, without starting one: the nearest declared handle port
+  within the handle size on screen (front-most content first; not the edited content, not
+  a content that is not connectable), else a `.border` or `.content` start area (CN-2);
+  nil when there is none or the controller is not attached. The pointer's press uses the
+  same lookup, so an app input that starts drafts (a Pencil stroke claimed at its start,
+  I-IN-8) starts exactly where the pointer would.
 
 | Contract | Evidence |
 |---|---|
 | CN-3, CN-4 ownership and outcomes | `Verification/Connect` model; machine tests |
 | CN-1..CN-5 | unit tests and window integration tests with real events |
+| CN-7 | unit tests on the targeting the press and `source(at:)` share |
 
 Decisions in the contract's path:
 - N-INPUT-2 was narrowed: a claim cancels the pointer's interaction only, since R-FLOW-2

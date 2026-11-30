@@ -36,6 +36,32 @@ struct ConnectionTargeting<ID: Hashable & Sendable> {
         return min(local.x - frame.minX, frame.maxX - local.x, local.y - frame.minY, frame.maxY - local.y)
     }
 
+    /// The declared handle port nearest a world point within the handle size on screen
+    /// (K-1), front-most content first, skipping the edited content and contents that are
+    /// not connectable.
+    func declaredPort(at world: CGPoint, zoom: CGFloat, editing: ID?) -> NoteEndpoint<ID>? {
+        let reach = handleSize / zoom
+        let probe = CGRect(x: world.x - reach, y: world.y - reach, width: reach * 2, height: reach * 2)
+        for position in index.positions(intersecting: probe).reversed() {
+            let id = index.ids[position]
+            guard id != editing else { continue }
+            let (contentSource, offset) = source(position)
+            guard contentSource.isConnectable(at: offset) else { continue }
+            let hit = ports.handles(of: id, frame: index.frames[position], angle: angle(position))
+                .map { (name: $0.name, distance: hypot($0.point.x - world.x, $0.point.y - world.y) * zoom) }
+                .filter { $0.distance <= handleSize }
+                .min { $0.distance < $1.distance }
+            if let hit { return NoteEndpoint(id, port: hit.name) }
+        }
+        return nil
+    }
+
+    /// Where a press at a world point starts a draft (CN-7): a declared handle port, else
+    /// a `.border` or `.content` start area.
+    func start(at world: CGPoint, zoom: CGFloat, editing: ID?) -> NoteEndpoint<ID>? {
+        declaredPort(at: world, zoom: zoom, editing: editing) ?? startArea(at: world, zoom: zoom, editing: editing)
+    }
+
     /// A `.border` or `.content` start area at a world point (CN-2), front-most content
     /// first: the source endpoint without a port, or nil.
     func startArea(at world: CGPoint, zoom: CGFloat, editing: ID?) -> NoteEndpoint<ID>? {
@@ -77,9 +103,12 @@ struct ConnectionTargeting<ID: Hashable & Sendable> {
         let id = index.ids[position]
         let frame = index.frames[position]
         let angle = angle(position)
-        let port = ports.ports(of: id, frame: frame, angle: angle)
-            .map { (name: $0.name, distance: hypot($0.point.x - point.x, $0.point.y - point.y)) }
+        // The nearest port within reach; a port the content declares comes before the
+        // standard ones, which may sit at the same point.
+        let inReach = ports.ports(of: id, frame: frame, angle: angle)
+            .map { (name: $0.name, distance: hypot($0.point.x - point.x, $0.point.y - point.y), isDeclared: $0.isDeclared) }
             .filter { $0.distance <= reach * 1.5 }
+        let port = (inReach.contains { $0.isDeclared } ? inReach.filter(\.isDeclared) : inReach)
             .min { $0.distance < $1.distance }
         switch self.source(position).0.connectionAreas.target {
         case .content:

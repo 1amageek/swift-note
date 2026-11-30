@@ -61,21 +61,21 @@ final class PortRegistry<ID: Hashable & Sendable> {
     }
 
     /// Every port of a content at `frame` in world space: the standard ones, then the
-    /// declared ones in declaration order.
-    func ports(of id: ID, frame: CGRect, angle: CGFloat = 0) -> [(name: String, point: CGPoint)] {
+    /// declared ones in declaration order; `isDeclared` tells them apart.
+    func ports(of id: ID, frame: CGRect, angle: CGFloat = 0) -> [(name: String, point: CGPoint, isDeclared: Bool)] {
         let placement = RotatedFrame(frame, angle: angle)
         guard placement.isRotated else { return unrotatedPorts(of: id, frame: frame) }
-        return unrotatedPorts(of: id, frame: frame).map { ($0.name, placement.toWorld($0.point)) }
+        return unrotatedPorts(of: id, frame: frame).map { ($0.name, placement.toWorld($0.point), $0.isDeclared) }
     }
 
-    private func unrotatedPorts(of id: ID, frame: CGRect) -> [(name: String, point: CGPoint)] {
+    private func unrotatedPorts(of id: ID, frame: CGRect) -> [(name: String, point: CGPoint, isDeclared: Bool)] {
         var result = NotePort.standard(size: frame.size)
             .filter { $0.direction != nil }
-            .map { ($0.name, CGPoint(x: frame.minX + $0.position.x, y: frame.minY + $0.position.y)) }
+            .map { ($0.name, CGPoint(x: frame.minX + $0.position.x, y: frame.minY + $0.position.y), false) }
         if let declaration = declarations[id] {
             for name in declaration.order {
                 guard let port = declaration.ports[name] else { continue }
-                result.append((name, Self.place(port.position, from: declaration.size, in: frame)))
+                result.append((name, Self.place(port.position, from: declaration.size, in: frame), true))
             }
         }
         return result

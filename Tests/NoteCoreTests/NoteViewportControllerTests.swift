@@ -1,5 +1,6 @@
 import CoreGraphics
 import Foundation
+import Observation
 import SwiftUI
 import Testing
 @testable import NoteCore
@@ -60,6 +61,54 @@ struct NoteViewportControllerTests {
         #expect(!controller.fit(["missing"]))
         #expect(state.viewport == before)
         #expect(!NoteViewportController<String>().fit(), "not attached")
+    }
+
+    @Test("The target of a fit or a centering is returned without moving; a zoom given is kept, clamped (V-7)")
+    func targets() {
+        let (controller, state) = Self.attached([
+            Item(id: "a", frame: CGRect(x: 0, y: 0, width: 100, height: 100)),
+            Item(id: "b", frame: CGRect(x: 300, y: 100, width: 100, height: 100)),
+        ])
+        let before = state.viewport
+        // All (0...400, 0...200) in 400 x 300 with 40 padding: zoom 0.8, the bounds' middle (200, 100) centered.
+        let fitted = controller.viewport(fitting: nil, padding: 40)
+        #expect(fitted.map { Self.close($0, Viewport(offset: CGPoint(x: 200 - 200 * 0.8, y: 150 - 100 * 0.8), zoom: 0.8)) } == true)
+        #expect(state.viewport == before, "nothing moved")
+        #expect(controller.fit(padding: 40) && state.viewport == fitted, "fit moves to the same viewport")
+        // At a zoom given: the bounds of a and b centered at that zoom.
+        let zoomed = controller.viewport(fitting: ["a", "b"], zoom: 2)
+        #expect(zoomed.map { Self.close($0, Viewport(offset: CGPoint(x: 200 - 200 * 2, y: 150 - 100 * 2), zoom: 2)) } == true)
+        #expect(controller.viewport(fitting: ["a"], zoom: 9)?.zoom == 4, "clamped")
+        let centered = controller.viewport(centeredOn: CGPoint(x: 50, y: 50), zoom: 0.5)
+        #expect(centered.map { Self.close($0, Viewport(offset: CGPoint(x: 200 - 25, y: 150 - 25), zoom: 0.5)) } == true)
+        #expect(controller.viewport(centeredOn: CGPoint(x: 50, y: 50))?.zoom == state.viewport.zoom, "the current zoom")
+        #expect(controller.viewport(fitting: ["missing"]) == nil)
+        #expect(controller.viewport(fitting: nil, zoom: .nan) == nil)
+        #expect(controller.viewport(centeredOn: CGPoint(x: CGFloat.infinity, y: 0)) == nil)
+        #expect(controller.viewport(centeredOn: .zero, zoom: 0) == nil)
+        #expect(NoteViewportController<String>().viewport(centeredOn: .zero) == nil, "not attached")
+    }
+
+    @Test("A reader of the viewport from before the note attached the controller hears it (V-4)")
+    func observedBeforeAttachment() {
+        let controller = NoteViewportController<String>()
+        final class Flag: @unchecked Sendable { var fired = false }
+        let attached = Flag()
+        withObservationTracking { _ = controller.viewport } onChange: { attached.fired = true }
+        let state = SurfaceState<String>()
+        state.surfaceSize = CGSize(width: 400, height: 300)
+        let index = ContentIndex<String>(cellSize: 64)
+        Self.retained.append(index)
+        controller.attach(state: state, index: index, limits: 0.1...4)
+        #expect(attached.fired)
+        let moved = Flag()
+        withObservationTracking { _ = controller.viewport } onChange: { moved.fired = true }
+        #expect(controller.set(Viewport(offset: CGPoint(x: 5, y: 5), zoom: 2)))
+        #expect(moved.fired)
+        let again = Flag()
+        withObservationTracking { _ = controller.size } onChange: { again.fired = true }
+        controller.attach(state: state, index: index, limits: 0.1...4)
+        #expect(!again.fired, "attaching again to the same state changes nothing")
     }
 
     @Test("Fit uses rotated bounds (V-2, RT-1)")
