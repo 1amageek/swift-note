@@ -121,17 +121,51 @@ public final class InkLayer {
     /// An image of a world region at `scale` pixels per world point, rendered off the main
     /// actor with the geometry the screen uses (I-R-9).
     public func image(of region: CGRect, scale: CGFloat, colorScheme: ColorScheme = .light) async throws -> CGImage {
-        let width = Int((region.width * scale).rounded(.up)), height = Int((region.height * scale).rounded(.up))
-        guard region.width > 0, region.height > 0, scale.isFinite, scale > 0, width > 0, height > 0,
-              width <= 16_384, height <= 16_384 else { throw InkRasterError.invalidSize }
+        let size = try Self.pixelSize(of: region, scale: scale)
         let items = index.ids(intersecting: region).compactMap { id -> (path: Path, color: CGColor)? in
             guard let entry = index.entries[id] else { return nil }
             return (entry.path, entry.stroke.color.cgColor(in: colorScheme))
         }
         let task = Task.detached(priority: .userInitiated) {
-            try InkRasterizer.render(items, rect: region, pixelWidth: width, pixelHeight: height)
+            try InkRasterizer.render(items, rect: region, pixelWidth: size.width, pixelHeight: size.height)
         }
         return try await task.value
+    }
+
+    /// An image of the given strokes in a world region (I-R-9), whether or not a layer
+    /// shows them: for example a preview saved right after an edit, before a pass has
+    /// drawn it. Rendered off the main actor with the geometry the screen uses.
+    public nonisolated static func image<Strokes: Collection & Sendable>(
+        of strokes: Strokes,
+        in region: CGRect,
+        scale: CGFloat,
+        colorScheme: ColorScheme = .light
+    ) async throws -> CGImage where Strokes.Element == InkStroke {
+        let size = try pixelSize(of: region, scale: scale)
+        let task = Task.detached(priority: .userInitiated) {
+            let items = strokes.compactMap { stroke -> (path: Path, color: CGColor)? in
+                guard InkOutline.bounds(of: stroke).intersects(region) else { return nil }
+                return (InkOutline.path(for: stroke), stroke.color.cgColor(in: colorScheme))
+            }
+            return try InkRasterizer.render(items, rect: region, pixelWidth: size.width, pixelHeight: size.height)
+        }
+        return try await task.value
+    }
+
+    /// The world bounds of the given strokes as drawn (I-Q-1); nil when there are none.
+    public nonisolated static func bounds<Strokes: Collection>(of strokes: Strokes) -> CGRect? where Strokes.Element == InkStroke {
+        strokes.reduce(nil) { (bounds: CGRect?, stroke) in
+            let rect = InkOutline.bounds(of: stroke)
+            return bounds.map { $0.union(rect) } ?? rect
+        }
+    }
+
+    private nonisolated static func pixelSize(of region: CGRect, scale: CGFloat) throws -> (width: Int, height: Int) {
+        guard region.width > 0, region.height > 0, region.width.isFinite, region.height.isFinite,
+              scale.isFinite, scale > 0 else { throw InkRasterError.invalidSize }
+        let width = Int((region.width * scale).rounded(.up)), height = Int((region.height * scale).rounded(.up))
+        guard width > 0, height > 0, width <= 16_384, height <= 16_384 else { throw InkRasterError.invalidSize }
+        return (width, height)
     }
 
     // MARK: - Canvas pass (N-LAYER-1)

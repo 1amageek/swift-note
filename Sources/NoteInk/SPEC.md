@@ -223,7 +223,10 @@ tiles hold 120 Hz at zoom 1 and 0.25; a dense 512 pt tile rasterizes in 5–9 ms
   one region, so it does not darken where it crosses itself.
 - I-R-9: Raster export: an image of a world region at a scale, rendered off the main
   actor, with the same geometry as the screen (for example to send a page image to a
-  model).
+  model): of the strokes a layer shows (`image(of:scale:colorScheme:)`), or of any given
+  strokes (`InkLayer.image(of:in:scale:colorScheme:)`, with `InkLayer.bounds(of:)`), so
+  an app can render strokes no pass has drawn yet. An empty, non-finite or oversized
+  (over 16,384 pixels a side) region or a non-positive scale is `InkRasterError.invalidSize`.
 
 ## 6. Queries
 

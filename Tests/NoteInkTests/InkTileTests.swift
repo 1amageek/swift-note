@@ -111,6 +111,27 @@ struct InkTileTests {
         #expect(cache.tiles.isEmpty)
     }
 
+    @Test("Given strokes render without a layer, with their bounds; bad regions are refused (I-R-9)", .timeLimit(.minutes(1)))
+    func exportStrokes() async throws {
+        // A stroke along y = 50 from x 10 to 200, 10 wide.
+        let strokes = [Self.stroke(50)]
+        let bounds = try #require(InkLayer.bounds(of: strokes))
+        #expect(bounds.minX < 10 && bounds.maxX > 200 && bounds.minY < 50 && bounds.maxY > 50)
+        #expect(InkLayer.bounds(of: [InkStroke]()) == nil)
+        let image = try await InkLayer.image(of: strokes, in: CGRect(x: 0, y: 0, width: 240, height: 100), scale: 2)
+        #expect(image.width == 480 && image.height == 200)
+        #expect(Self.alpha(image, x: 200, y: 100) > 200, "on the stroke")
+        #expect(Self.alpha(image, x: 200, y: 180) == 0, "off the stroke")
+        let elsewhere = try await InkLayer.image(of: strokes, in: CGRect(x: 0, y: 500, width: 100, height: 100), scale: 1)
+        #expect(Self.alpha(elsewhere, x: 50, y: 50) == 0, "a region without the stroke is empty")
+        await #expect(throws: InkRasterError.invalidSize) {
+            try await InkLayer.image(of: strokes, in: CGRect(x: 0, y: 0, width: 0, height: 10), scale: 2)
+        }
+        await #expect(throws: InkRasterError.invalidSize) {
+            try await InkLayer.image(of: strokes, in: CGRect(x: 0, y: 0, width: 10, height: 10), scale: .infinity)
+        }
+    }
+
     static func alpha(_ image: CGImage, x: Int, y: Int) -> UInt8 {
         var pixel = [UInt8](repeating: 0, count: 4)
         guard let context = CGContext(data: &pixel, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
