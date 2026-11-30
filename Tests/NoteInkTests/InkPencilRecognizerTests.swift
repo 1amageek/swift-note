@@ -10,14 +10,13 @@ import UIKit
 struct InkPencilRecognizerTests {
 
     /// A surface host as `SurfaceHostView` builds it: the SwiftUI hosting view inside it.
-    static func install() -> (ink: InkLayer, host: UIView, hosting: UIView, recognizer: InkPencilGestureRecognizer) {
+    static func install(_ ink: InkLayer = InkLayer()) -> (ink: InkLayer, host: UIView, hosting: UIView, recognizer: InkPencilGestureRecognizer) {
         let hostView = UIView(frame: CGRect(x: 0, y: 0, width: 400, height: 300))
         let hosting = UIView(frame: hostView.bounds)
         hostView.addSubview(hosting)
         let overlay = UIView(frame: hostView.bounds)
         hostView.addSubview(overlay)
         let host = NoteInputHost(view: hostView, overlayView: overlay, viewport: { Viewport() }, hitTest: { _ in nil }, claimChanged: { _ in })
-        let ink = InkLayer()
         ink.install(in: host)
         guard let recognizer = ink.platform?.recognizer else { preconditionFailure("the layer installed no recognizer") }
         return (ink, hostView, hosting, recognizer)
@@ -40,6 +39,16 @@ struct InkPencilRecognizerTests {
         UIView().addGestureRecognizer(elsewhere)
         #expect(!recognizer.shouldBeRequiredToFail(by: elsewhere))
         #expect(!recognizer.shouldBeRequiredToFail(by: recognizer))
+    }
+
+    @Test("Finger drawing allowed before the layer is installed takes finger touches from the start")
+    func fingerDrawingBeforeInstall() {
+        let ink = InkLayer()
+        ink.allowsFingerDrawing = true
+        let (_, _, _, recognizer) = Self.install(ink)
+        #expect(recognizer.allowedTouchTypes.contains(NSNumber(value: UITouch.TouchType.direct.rawValue)))
+        #expect(recognizer.allowedTouchTypes.contains(NSNumber(value: UITouch.TouchType.pencil.rawValue)))
+        #expect(Self.install().recognizer.allowedTouchTypes == [NSNumber(value: UITouch.TouchType.pencil.rawValue)], "Pencil only by default")
     }
 
     @Test("Turning finger drawing on lets the recognizer see finger touches at once")

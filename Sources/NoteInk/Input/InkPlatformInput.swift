@@ -69,7 +69,8 @@ final class InkPencilGestureRecognizer: UIGestureRecognizer {
         delaysTouchesBegan = true
         cancelsTouchesInView = true
         requiresExclusiveTouchType = true
-        allowedTouchTypes = [NSNumber(value: UITouch.TouchType.pencil.rawValue)]
+        // The layer may allow finger drawing before it is installed.
+        updateAllowedTouchTypes()
     }
 
     func updateAllowedTouchTypes() {
