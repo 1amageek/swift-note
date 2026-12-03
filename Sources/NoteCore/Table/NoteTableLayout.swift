@@ -10,7 +10,11 @@ final class NoteTableLayout {
     let headerRowCount: Int
     /// The normalized merges (Stage 3j).
     let merges: [NoteTableCellRange]
-    /// Text layouts of anchors and unmerged cells; nil for covered cells.
+    /// Contents held by cells (Stage 3k).
+    let held: [NoteTableCell: NoteTableHeldContent]
+    /// Anchors and unmerged cells without text or a held content (TS-7).
+    let vacant: [NoteTableCell]
+    /// Text layouts of anchors and unmerged cells; nil for covered and holding cells.
     private let texts: [[NoteTextLayout?]]
 
     /// Lays out the table at its content's size, or filling `size`: column widths
@@ -38,6 +42,8 @@ final class NoteTableLayout {
             widths = content.columnWidths.map { $0 * size.width / totalWidth }
         }
         let merges = content.merges
+        let held = Dictionary(content.held.map { ($0.cell, $0) }, uniquingKeysWith: { first, _ in first })
+        var vacant: [NoteTableCell] = []
         var texts: [[NoteTextLayout?]] = []
         var needs: [CGFloat] = []
         var naturals: [CGFloat] = []
@@ -57,6 +63,19 @@ final class NoteTableLayout {
                 // its merged width (TL-1).
                 let string = content[row, column]
                 let width = widths[range.firstColumn...range.lastColumn].reduce(0, +)
+                if let item = held[cell] {
+                    // TS-5: the height its ratio gives at the width inside its padding.
+                    let heldPadding = style.heldContentPadding
+                    let cellNeed = max(1, width - heldPadding.width * 2) / item.aspectRatio + heldPadding.height * 2
+                    if range.rowCount == 1 {
+                        need = max(need, cellNeed)
+                    } else {
+                        spanNeeds.append((range, cellNeed.rounded(.up)))
+                    }
+                    rowTexts.append(nil)
+                    continue
+                }
+                if string.isEmpty { vacant.append(cell) }
                 let layout = NoteTextLayout(
                     text: string.isEmpty ? " " : string,
                     font: row < content.headerRowCount ? header : body,
@@ -85,6 +104,8 @@ final class NoteTableLayout {
             Self.growSpans(&heights, for: spanNeeds)
         }
         self.texts = texts
+        self.held = held
+        self.vacant = vacant
         self.rowHeights = heights
         self.columnWidths = widths
         self.headerRowCount = content.headerRowCount
@@ -120,9 +141,46 @@ final class NoteTableLayout {
     /// The cell under the cell's merge (or the cell), in the cell's column; the cell's
     /// own anchor in the last row.
     func below(_ cell: NoteTableCell) -> NoteTableCell {
-        let current = range(of: cell)
-        guard current.lastRow + 1 < rowHeights.count else { return current.anchor }
-        return range(of: NoteTableCell(row: current.lastRow + 1, column: cell.column)).anchor
+        let start = range(of: cell).anchor
+        var current = range(of: cell)
+        while current.lastRow + 1 < rowHeights.count {
+            current = range(of: NoteTableCell(row: current.lastRow + 1, column: cell.column))
+            // TS-8: a holding cell takes no focus.
+            if held[current.anchor] == nil { return current.anchor }
+        }
+        return start
+    }
+
+    /// The cell that takes the focus meant for `cell`: its anchor, or the next one when it
+    /// holds a content (TS-8); nil when every cell holds one.
+    func focusable(_ cell: NoteTableCell) -> NoteTableCell? {
+        let anchor = range(of: cell).anchor
+        guard held[anchor] != nil else { return anchor }
+        let next = next(after: anchor)
+        return held[next] == nil ? next : nil
+    }
+
+    /// What the table declares: its slots and the size they are at (both matter: a column
+    /// without slots changes only the size).
+    struct SlotDeclaration: Equatable {
+        let slots: [NoteSlot]
+        let size: CGSize
+    }
+
+    func slotDeclaration(acceptsContents: Bool) -> SlotDeclaration {
+        SlotDeclaration(slots: slots(acceptsContents: acceptsContents), size: size)
+    }
+
+    /// The table's slots (TS-7): its holding cells and, when it accepts contents, its
+    /// vacant cells.
+    func slots(acceptsContents: Bool) -> [NoteSlot] {
+        var slots = held.values.sorted { ($0.cell.row, $0.cell.column) < ($1.cell.row, $1.cell.column) }.map { item in
+            NoteSlot(name: NoteTable.slot(row: item.cell.row, column: item.cell.column), frame: heldRect(item.cell), holds: item.name)
+        }
+        if acceptsContents {
+            slots += vacant.map { NoteSlot(name: NoteTable.slot(row: $0.row, column: $0.column), frame: cellRect($0), accepts: true) }
+        }
+        return slots
     }
 
     private func step(from cell: NoteTableCell, _ advance: (NoteTableCell) -> NoteTableCell) -> NoteTableCell {
@@ -130,7 +188,7 @@ final class NoteTableLayout {
         var candidate = start
         for _ in 0..<(rowHeights.count * columnWidths.count) {
             candidate = advance(candidate)
-            if candidate != start, range(of: candidate).anchor == candidate { return candidate }
+            if candidate != start, range(of: candidate).anchor == candidate, held[candidate] == nil { return candidate }
         }
         return start
     }
@@ -172,6 +230,11 @@ final class NoteTableLayout {
     /// The text area of a cell: its rectangle inset by the padding.
     func textRect(_ cell: NoteTableCell) -> CGRect {
         cellRect(cell).insetBy(dx: style.cellPadding.width, dy: style.cellPadding.height)
+    }
+
+    /// Where a holding cell's content is: its rectangle inside the held content's padding.
+    func heldRect(_ cell: NoteTableCell) -> CGRect {
+        cellRect(cell).insetBy(dx: style.heldContentPadding.width, dy: style.heldContentPadding.height)
     }
 
     /// The cell containing a point, clamped into the table; in a merged cell its anchor
@@ -219,14 +282,27 @@ final class NoteTableLayout {
     }
 
     /// Draws backgrounds, grid lines and every cell's text except `skipping`.
-    func draw(in context: inout GraphicsContext, scheme: ColorScheme, skipping skipped: NoteTableCell? = nil) {
+    /// - Parameter showsHeld: leaves the holding cells unpainted inside their padding, for a
+    ///   table drawn above the contents it holds (TS-8).
+    func draw(in context: inout GraphicsContext, scheme: ColorScheme, skipping skipped: NoteTableCell? = nil, showsHeld: Bool = false) {
         let bounds = CGRect(origin: .zero, size: size)
+        let windows = showsHeld ? held.keys.map(heldRect) : []
+        func fill(_ rect: CGRect, _ color: Color) {
+            var path = Path(rect)
+            for window in windows where rect.intersects(window) {
+                path.addRoundedRect(
+                    in: window.intersection(rect),
+                    cornerSize: CGSize(width: style.heldContentCornerRadius, height: style.heldContentCornerRadius), style: .continuous
+                )
+            }
+            context.fill(path, with: .color(color), style: FillStyle(eoFill: true))
+        }
         if let background = style.background {
-            context.fill(Path(bounds), with: .color(background))
+            fill(bounds, background)
         }
         if headerRowCount > 0, let headerBackground = style.headerBackground {
             let headerHeight = rowHeights.prefix(headerRowCount).reduce(0, +)
-            context.fill(Path(CGRect(x: 0, y: 0, width: bounds.width, height: headerHeight)), with: .color(headerBackground))
+            fill(CGRect(x: 0, y: 0, width: bounds.width, height: headerHeight), headerBackground)
         }
         var grid = Path()
         for segment in gridSegments {

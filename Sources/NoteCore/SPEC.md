@@ -1995,17 +1995,19 @@ NoteTable.slot(row:column:), NoteTable.cell(ofSlot:)
   name. The contents themselves are the app's: the note only no longer places them.
 - TS-4 `merge` refuses a range with two held names, or with one and any text; the anchor
   keeps the name of a range with one. Unmerging leaves the name in the anchor.
-- TS-5 A holding cell needs the height its aspect ratio gives at the cell's width inside
-  the padding, plus the padding; a merge over rows grows as for text (TL-2).
+- TS-5 A held content fills its cell, inside `NoteTableStyle.heldContentPadding` (none by
+  default; the text's `cellPadding` does not apply). The cell needs the height its aspect
+  ratio gives at that width, plus that padding; a merge over rows grows as for text (TL-2).
 - TS-6 Normalization drops a name outside the table, held twice, in a cell that already
   holds, with an invalid ratio, or in a cell with text (text is never lost). Data without
   `held` decodes with none; a table without held names encodes without the key, as before.
-- TS-7 A table declares one slot per holding cell (its rectangle inside the padding) and,
+- TS-7 A table declares one slot per holding cell (its content's rectangle, TS-5) and,
   with `acceptsContents`, one accepting slot per cell without text or a name. A table
   without either declares none.
 - TS-8 Editing: a holding cell takes no focus (Tab, Shift-Tab, Return, clicks and the app's
   focus skip it). The edited table is drawn above the Canvas (Z-4), so it leaves its
-  holding cells unpainted: the contents in them show through, where they are.
+  holding cells' contents unpainted, in the shape of `NoteTableStyle.heldContentCornerRadius`
+  (the app draws the contents, so it draws their corners): the contents in them show through, where they are.
 
 ## Verification plan
 
@@ -2023,8 +2025,8 @@ states; only the drop target of a release carries a slot.
 | S-4 in, within, to the next cell and out by real drags; a cell with text and a content not declared `fillsSlots` change nothing | `NoteSlotIntegrationTests.dropInAndOut` |
 | S-5, S-6, TS-8 pixels while the table is edited | `NoteSlotIntegrationTests.dropSlot`, `.carries`, `.visibleWhileEdited` |
 | TS-1..TS-8 | `NoteTableHeldTests` |
-| Mutants: 15 tried, 14 rejected at once; the survivor (a slot that does not accept) is now rejected by `SlotPlacementTests.landing` by its assertion (not run again as a mutant) | |
-| Earlier behavior | `swift test` (macOS): 327 + 29 + 7 tests, one failure (`NoteExtensionPointTests`, passes alone, 3 of 3) |
+| Mutants: 15 tried, 14 rejected at once; the survivor (a slot that does not accept) is now rejected by `SlotPlacementTests.landing` by its assertion (not run again as a mutant). They ran before the padding and corner radius were added | |
+| Earlier behavior, after the padding and corner radius of held contents were added | `swift test` (macOS): 327 + 29 + 7 tests pass; iPad simulator: 201 + 32 + 7 tests pass |
 | Table pan, 2,000 tables, two runs each, p95 at 16 admissions | before 10.6 and 11.6 ms, after 11.7 and 11.9 ms; medians 0.35–0.38 and 0.40 ms |
 
-Not verified: real fingers on an iPad.
+Not verified: real fingers on an iPad; `heldContentCornerRadius` by pixels.

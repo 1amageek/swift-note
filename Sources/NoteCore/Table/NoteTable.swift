@@ -32,12 +32,15 @@ public struct NoteTable: View {
     private let style: NoteTableStyle
     private let focus: Binding<NoteTableCell?>?
     private let commands: @MainActor (NoteTextCommand, NoteTableEditingContext) -> Bool
+    private let acceptsContents: Bool
     private let editingUI: @MainActor (NoteTableEditingContext) -> AnyView
 
     @Environment(\.isNoteEditing) private var isEditing
 
     /// - Parameters:
     ///   - style: the table's look; the app's design.
+    ///   - acceptsContents: whether contents the app declares `fillsSlots` can be dropped
+    ///     into cells without text (Stage 3k TS-7).
     ///   - focus: the focused cell while the table is edited, for the app to read and set
     ///     (UI-8); nil keeps it inside the table.
     ///   - commands: what the editor's Escape, Tab, Shift-Tab and Return do; return false
@@ -49,6 +52,7 @@ public struct NoteTable: View {
         content: Binding<NoteTableContent>,
         font: Font = .body,
         style: NoteTableStyle = .standard,
+        acceptsContents: Bool = false,
         focus: Binding<NoteTableCell?>? = nil,
         commands: @escaping @MainActor (NoteTextCommand, NoteTableEditingContext) -> Bool = NoteTable.standardCommands,
         @ViewBuilder editingUI: @escaping @MainActor (NoteTableEditingContext) -> EditingUI
@@ -57,6 +61,7 @@ public struct NoteTable: View {
         self.font = font
         self.style = style
         self.focus = focus
+        self.acceptsContents = acceptsContents
         self.commands = commands
         self.editingUI = { AnyView(editingUI($0)) }
     }
@@ -66,11 +71,12 @@ public struct NoteTable: View {
         content: Binding<NoteTableContent>,
         font: Font = .body,
         style: NoteTableStyle = .standard,
+        acceptsContents: Bool = false,
         focus: Binding<NoteTableCell?>? = nil,
         commands: @escaping @MainActor (NoteTextCommand, NoteTableEditingContext) -> Bool = NoteTable.standardCommands
     ) {
         let ring = style.activeCellColor
-        self.init(content: content, font: font, style: style, focus: focus, commands: commands) { context in
+        self.init(content: content, font: font, style: style, acceptsContents: acceptsContents, focus: focus, commands: commands) { context in
             NoteStandardTableEditing(context, ringColor: ring)
         }
     }
@@ -98,11 +104,23 @@ public struct NoteTable: View {
         "row-\(row)-\(side.rawValue)"
     }
 
+    /// The name of a cell's slot (Stage 3k TS-7), in `NoteParentChange.slot`.
+    public static func slot(row: Int, column: Int) -> String {
+        "cell-\(row)-\(column)"
+    }
+
+    /// The cell a slot of a table names; nil for another name.
+    public static func cell(ofSlot name: String) -> NoteTableCell? {
+        let parts = name.split(separator: "-")
+        guard parts.count == 3, parts[0] == "cell", let row = Int(parts[1]), let column = Int(parts[2]) else { return nil }
+        return NoteTableCell(row: row, column: column)
+    }
+
     public var body: some View {
         if isEditing {
-            NoteTableEditingView(content: $content, font: font, style: style, focus: focus, commands: commands, ui: editingUI)
+            NoteTableEditingView(content: $content, font: font, style: style, acceptsContents: acceptsContents, focus: focus, commands: commands, ui: editingUI)
         } else {
-            NoteTableDisplay(content: content, font: font, style: style).equatable()
+            NoteTableDisplay(content: content, font: font, style: style, acceptsContents: acceptsContents).equatable()
         }
     }
 }

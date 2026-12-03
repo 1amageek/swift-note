@@ -7,6 +7,7 @@ struct NoteTableEditingView: View {
     @Binding var content: NoteTableContent
     let font: Font
     let style: NoteTableStyle
+    let acceptsContents: Bool
     /// The app's focus binding, or nil to keep the focus here (UI-8).
     let focus: Binding<NoteTableCell?>?
     let commands: @MainActor (NoteTextCommand, NoteTableEditingContext) -> Bool
@@ -16,6 +17,7 @@ struct NoteTableEditingView: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.noteFitContent) private var fit
     @Environment(\.noteContentPorts) private var declarePorts
+    @Environment(\.noteContentSlots) private var declareSlots
     @Environment(\.noteEditingStartPoint) private var startPoint
     @Environment(\.noteEndEditing) private var endEditing
     @State private var localFocus: NoteTableCell?
@@ -35,7 +37,9 @@ struct NoteTableEditingView: View {
         let rows = layout.rowHeights.count
         let columns = layout.columnWidths.count
         // TE-1: a focus on a covered cell means its merge's anchor.
-        let cell = layout.range(of: (focused ?? NoteTableCell(row: 0, column: 0)).clamped(rows: rows, columns: columns)).anchor
+        // TS-8: a focus on a holding cell means the next one that takes text.
+        let wanted = (focused ?? NoteTableCell(row: 0, column: 0)).clamped(rows: rows, columns: columns)
+        let cell = layout.focusable(wanted) ?? layout.range(of: wanted).anchor
         let selection = extent.map { layout.expanded(NoteTableCellRange(cell, $0.clamped(rows: rows, columns: columns))) }
             ?? layout.range(of: cell)
         ui(context(layout: layout, cell: cell, selection: selection))
@@ -43,7 +47,8 @@ struct NoteTableEditingView: View {
             .onAppear {
                 // UI-8: the app's focus wins; otherwise the cell under the double click.
                 if focused == nil {
-                    setFocus(startPoint.map { layout.cell(at: $0) } ?? NoteTableCell(row: 0, column: 0))
+                    let start = startPoint.map { layout.cell(at: $0) } ?? NoteTableCell(row: 0, column: 0)
+                    setFocus(layout.focusable(start) ?? start)
                 }
             }
             .onDisappear {
@@ -56,6 +61,9 @@ struct NoteTableEditingView: View {
             .onChange(of: layout.rowEdges + [layout.size.width], initial: true) {
                 declarePorts?(layout.rowPorts, size: layout.size)
             }
+            .onChange(of: layout.slotDeclaration(acceptsContents: acceptsContents), initial: true) { _, declaration in
+                declareSlots?(declaration.slots, size: declaration.size)
+            }
     }
 
     private func context(layout: NoteTableLayout, cell: NoteTableCell, selection: NoteTableCellRange) -> NoteTableEditingContext {
@@ -67,9 +75,10 @@ struct NoteTableEditingView: View {
                 layout: layout,
                 focused: cell,
                 selection: selection,
-                table: AnyView(Canvas { context, _ in layout.draw(in: &context, scheme: scheme, skipping: cell) }),
+                table: AnyView(Canvas { context, _ in layout.draw(in: &context, scheme: scheme, skipping: cell, showsHeld: true) }),
                 editor: editor,
-                focusHandler: { setFocus($0) },
+                // TS-8: a click on a holding cell keeps the focus where it is.
+                focusHandler: { if layout.held[$0] == nil { setFocus($0) } },
                 columnHandler: { column, width in
                     guard content.columnWidths.indices.contains(column), width.isFinite else { return }
                     content.columnWidths[column] = max(NoteTableEditingContext.minimumColumnWidth, width)

@@ -5,15 +5,18 @@ struct NoteTableDisplay: View, Equatable {
     let content: NoteTableContent
     let font: Font
     let style: NoteTableStyle
+    let acceptsContents: Bool
 
     @Environment(\.fontResolutionContext) private var fontContext
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.noteFitContent) private var fit
     @Environment(\.noteContentPorts) private var declarePorts
+    @Environment(\.noteContentSlots) private var declareSlots
     @State private var viewSize: CGSize = .zero
 
     nonisolated static func == (lhs: NoteTableDisplay, rhs: NoteTableDisplay) -> Bool {
         lhs.content == rhs.content && lhs.font == rhs.font && lhs.style == rhs.style
+            && lhs.acceptsContents == rhs.acceptsContents
     }
 
     var body: some View {
@@ -34,6 +37,9 @@ struct NoteTableDisplay: View, Equatable {
         }
         .onChange(of: drawn.rowEdges + [drawn.size.width], initial: true) {
             declarePorts?(drawn.rowPorts, size: drawn.size)
+        }
+        .onChange(of: drawn.slotDeclaration(acceptsContents: acceptsContents), initial: true) { _, declaration in
+            declareSlots?(declaration.slots, size: declaration.size)
         }
         // The frame changed without the content (an app that applied a resize to the
         // frame only, or a frame set elsewhere): ask for the content's size again. The

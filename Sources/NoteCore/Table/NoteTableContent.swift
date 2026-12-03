@@ -20,6 +20,8 @@ public struct NoteTableContent: Sendable, Hashable, Codable {
     public var headerRowCount: Int
     /// Merged cells (Stage 3j TM-1).
     public var merges: [NoteTableCellRange]
+    /// Contents of the note held by cells (Stage 3k TS-1).
+    public internal(set) var held: [NoteTableHeldContent]
 
     public init(rows: Int, columns: Int, columnWidth: CGFloat = 100, rowHeight: CGFloat = 28, headerRowCount: Int = 1) {
         let rows = max(1, rows)
@@ -29,6 +31,7 @@ public struct NoteTableContent: Sendable, Hashable, Codable {
         self.cells = Array(repeating: Array(repeating: "", count: columns), count: rows)
         self.headerRowCount = min(max(0, headerRowCount), rows)
         self.merges = []
+        self.held = []
     }
 
     /// Makes the table `size`: column widths proportional to the current ones, row
@@ -76,6 +79,8 @@ public struct NoteTableContent: Sendable, Hashable, Codable {
             guard row >= 0, row < rowCount, column >= 0, column < columnCount else { return }
             normalize()
             let target = anchor(of: NoteTableCell(row: row, column: column))
+            // TS-2: a cell holding a content takes no text.
+            guard heldContent(at: target) == nil else { return }
             cells[target.row][target.column] = newValue
         }
     }
@@ -93,10 +98,14 @@ public struct NoteTableContent: Sendable, Hashable, Codable {
         let touched = merges.filter { $0.intersects(range) }
         guard touched.allSatisfy({ range.contains($0) }) else { return false }
         let texts = range.cells.map { cells[$0.row][$0.column] }.filter { !$0.isEmpty }
+        // TS-4: one held content, and then no text.
+        let inside = held.filter { range.contains($0.cell) }
+        guard inside.isEmpty || (inside.count == 1 && texts.isEmpty) else { return false }
         for cell in range.cells { cells[cell.row][cell.column] = "" }
         cells[range.firstRow][range.firstColumn] = texts.joined(separator: "\n")
         merges.removeAll { range.contains($0) }
         merges.append(range)
+        moveHeld { range.contains($0) ? range.anchor : $0 }
         return true
     }
 
@@ -139,6 +148,7 @@ public struct NoteTableContent: Sendable, Hashable, Codable {
         minimumRowHeights.insert(height ?? minimumRowHeights.last ?? 28, at: index)
         cells.insert(Array(repeating: "", count: columnCount), at: index)
         if index < headerRowCount { headerRowCount += 1 }
+        moveHeld { $0.row >= index ? NoteTableCell(row: $0.row + 1, column: $0.column) : $0 }
         // TM-4: inside a merge widens it, before it moves it.
         merges = merges.compactMap { merge in
             if index <= merge.firstRow {
@@ -160,6 +170,12 @@ public struct NoteTableContent: Sendable, Hashable, Codable {
         for merge in merges where merge.firstRow == index && merge.rowCount > 1 {
             cells[index + 1][merge.firstColumn] = cells[index][merge.firstColumn]
         }
+        // TS-3: an anchor that survives the removal keeps its name.
+        let surviving = Set(merges.filter { $0.firstRow == index && $0.rowCount > 1 }.map(\.anchor))
+        moveHeld { cell in
+            if cell.row == index { return surviving.contains(cell) ? cell : nil }
+            return cell.row > index ? NoteTableCell(row: cell.row - 1, column: cell.column) : cell
+        }
         minimumRowHeights.remove(at: index)
         cells.remove(at: index)
         if index < headerRowCount { headerRowCount -= 1 }
@@ -180,6 +196,7 @@ public struct NoteTableContent: Sendable, Hashable, Codable {
         let index = min(max(0, index), columnCount)
         columnWidths.insert(width ?? columnWidths.last ?? 100, at: index)
         for row in cells.indices { cells[row].insert("", at: index) }
+        moveHeld { $0.column >= index ? NoteTableCell(row: $0.row, column: $0.column + 1) : $0 }
         merges = merges.compactMap { merge in
             if index <= merge.firstColumn {
                 return .bounded(firstRow: merge.firstRow, firstColumn: merge.firstColumn + 1, lastRow: merge.lastRow, lastColumn: merge.lastColumn + 1)
@@ -199,6 +216,11 @@ public struct NoteTableContent: Sendable, Hashable, Codable {
         for merge in merges where merge.firstColumn == index && merge.columnCount > 1 {
             cells[merge.firstRow][index + 1] = cells[merge.firstRow][index]
         }
+        let surviving = Set(merges.filter { $0.firstColumn == index && $0.columnCount > 1 }.map(\.anchor))
+        moveHeld { cell in
+            if cell.column == index { return surviving.contains(cell) ? cell : nil }
+            return cell.column > index ? NoteTableCell(row: cell.row, column: cell.column - 1) : cell
+        }
         columnWidths.remove(at: index)
         for row in cells.indices { cells[row].remove(at: index) }
         merges = merges.compactMap { merge in
@@ -215,7 +237,7 @@ public struct NoteTableContent: Sendable, Hashable, Codable {
 
     /// Pads or trims `cells` to the shape given by the widths and heights.
     private enum CodingKeys: String, CodingKey {
-        case columnWidths, minimumRowHeights, cells, headerRowCount, merges
+        case columnWidths, minimumRowHeights, cells, headerRowCount, merges, held
     }
 
     /// Decodes and normalizes (Stage 3f D-1): cells follow the counts of the widths and
@@ -237,6 +259,8 @@ public struct NoteTableContent: Sendable, Hashable, Codable {
         self.headerRowCount = try container.decode(Int.self, forKey: .headerRowCount)
         // Tables saved before Stage 3j have no merges (TM-5).
         self.merges = try container.decodeIfPresent([NoteTableCellRange].self, forKey: .merges) ?? []
+        // Tables saved before Stage 3k hold nothing (TS-6).
+        self.held = try container.decodeIfPresent([NoteTableHeldContent].self, forKey: .held) ?? []
         normalize()
     }
 
@@ -250,6 +274,10 @@ public struct NoteTableContent: Sendable, Hashable, Codable {
         if !merges.isEmpty {
             try container.encode(merges, forKey: .merges)
         }
+        // A table that holds nothing encodes as before Stage 3k.
+        if !held.isEmpty {
+            try container.encode(held, forKey: .held)
+        }
     }
 
     mutating func normalize() {
@@ -261,6 +289,7 @@ public struct NoteTableContent: Sendable, Hashable, Codable {
         }
         headerRowCount = min(max(0, headerRowCount), rowCount)
         normalizeMerges()
+        normalizeHeld()
     }
 
     /// TM-5: keeps the valid merges that overlap no earlier one, and moves text left in

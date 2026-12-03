@@ -15,6 +15,11 @@ public struct NoteTableStyle: Sendable, Hashable {
     public var textColor: Color?
     /// Space between a cell's border and its text, horizontally and vertically.
     public var cellPadding: CGSize
+    /// Space between a cell's border and the content it holds (Stage 3k).
+    public var heldContentPadding: CGSize
+    /// The corner radius the app draws held contents with: an edited table, drawn above
+    /// them, leaves that shape unpainted (Stage 3k TS-8). The note does not clip them.
+    public var heldContentCornerRadius: CGFloat
     /// Outline of the cell being edited.
     public var activeCellColor: Color
 
@@ -26,6 +31,8 @@ public struct NoteTableStyle: Sendable, Hashable {
         headerFont: Font? = nil,
         textColor: Color? = nil,
         cellPadding: CGSize = CGSize(width: 6, height: 4),
+        heldContentPadding: CGSize = .zero,
+        heldContentCornerRadius: CGFloat = 0,
         activeCellColor: Color = .accentColor
     ) {
         self.gridColor = gridColor
@@ -35,6 +42,8 @@ public struct NoteTableStyle: Sendable, Hashable {
         self.headerFont = headerFont
         self.textColor = textColor
         self.cellPadding = cellPadding
+        self.heldContentPadding = heldContentPadding
+        self.heldContentCornerRadius = heldContentCornerRadius
         self.activeCellColor = activeCellColor
     }
 
