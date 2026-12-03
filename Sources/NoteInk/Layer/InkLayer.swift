@@ -545,6 +545,8 @@ public final class InkLayer {
     // MARK: - Installation (N-INPUT-1)
 
     func attach(_ host: NoteInputHost) {
+        // The old surface may go away after the new one comes.
+        if let old = self.host, old !== host { detach(old) }
         self.host = host
     }
 

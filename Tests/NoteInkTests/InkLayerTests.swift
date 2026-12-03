@@ -24,7 +24,7 @@ struct InkLayerTests {
         let host: NoteInputHost
         var edits: [InkEdit] = []
 
-        init() {
+        static func host() -> NoteInputHost {
             #if os(iOS)
             let view = UIView(frame: CGRect(x: 0, y: 0, width: 400, height: 300))
             let overlay = UIView(frame: view.bounds)
@@ -33,7 +33,11 @@ struct InkLayerTests {
             let overlay = NSView(frame: view.bounds)
             #endif
             view.addSubview(overlay)
-            host = NoteInputHost(view: view, overlayView: overlay, viewport: { Viewport() }, hitTest: { _ in nil }, claimChanged: { _ in })
+            return NoteInputHost(view: view, overlayView: overlay, viewport: { Viewport() }, hitTest: { _ in nil }, claimChanged: { _ in })
+        }
+
+        init() {
+            host = Self.host()
             ink.estimatedUpdateTimeout = .seconds(60)
             ink.editHandler = { [weak self] in self?.edits.append($0) }
             ink.install(in: host)
@@ -139,6 +143,36 @@ struct InkLayerTests {
         ink.uninstall(from: surface.host)
         #expect(surface.added == [1, 2] && other.isEmpty)
         #expect(ink.settling.isEmpty && ink.capture == nil)
+    }
+
+    @Test("A new surface that takes the layer before the old one lets go keeps it: the live layer, the input and the strokes are the new one's (N-INPUT-1)")
+    func surfaceReplaced() throws {
+        let surface = Surface(), ink = surface.ink
+        let old = try #require(ink.platform?.live)
+        // A stroke waits and another is drawn on the old surface.
+        _ = ink.began(Self.sample(0, 1, index: 1))
+        ink.ended()
+        _ = ink.began(Self.sample(0, 2))
+        let next = Surface.host()
+        ink.install(in: next)
+        #expect(surface.added == [1], "the waiting stroke is kept, the one being drawn is cancelled")
+        #expect(!surface.host.isClaimed && ink.capture == nil)
+        ink.uninstall(from: surface.host)
+
+        #expect(ink.host === next)
+        let live = try #require(ink.platform?.live, "the old surface going away leaves the new one's")
+        #expect(live !== old && ink.liveRenderer === live)
+        _ = ink.began(Self.sample(0, 100))
+        ink.moved([Self.sample(50, 100)], predicted: [])
+        #expect(live.shownIDs.contains(try #require(ink.capture?.id)), "the stroke is drawn while it is drawn")
+        ink.ended()
+        #if os(iOS)
+        ink.allowsFingerDrawing = true
+        #expect(next.view.gestureRecognizers?.compactMap { $0 as? InkPencilGestureRecognizer }.first?.allowedTouchTypes.count == 2)
+        #expect(surface.host.view.gestureRecognizers?.contains { $0 is InkPencilGestureRecognizer } != true, "the old surface takes no more touches")
+        #endif
+        ink.uninstall(from: next)
+        #expect(ink.platform == nil && ink.host == nil && ink.liveRenderer == nil)
     }
 
     @Test("A move is drawn at once; the estimated updates of one turn are drawn once, with the newest values; an unchanged stroke is not rebuilt (I-R-4)")

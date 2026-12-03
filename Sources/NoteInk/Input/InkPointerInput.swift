@@ -8,10 +8,12 @@ import SwiftUI
 /// `allowsPointerDrawing`, the mouse or trackpad (or a tablet pen) draws and erases.
 @MainActor
 final class InkPlatformInput {
+    let host: NoteInputHost
     let capture: InkPointerCaptureView
     let live: InkLiveLayer
 
     init(layer: InkLayer, host: NoteInputHost) {
+        self.host = host
         capture = InkPointerCaptureView(layer: layer, host: host)
         capture.frame = host.view.bounds
         capture.autoresizingMask = [.width, .height]
@@ -26,7 +28,7 @@ final class InkPlatformInput {
         )
     }
 
-    func remove(from host: NoteInputHost) {
+    func remove() {
         capture.removeFromSuperview()
         live.removeFromSuperlayer()
     }
@@ -34,13 +36,17 @@ final class InkPlatformInput {
 
 extension InkLayer {
     func installPlatformInput(in host: NoteInputHost) {
+        // The old surface may go away after the new one comes: its input leaves now.
+        platform?.remove()
         let input = InkPlatformInput(layer: self, host: host)
         platform = input
         liveRenderer = input.live
     }
 
     func uninstallPlatformInput(from host: NoteInputHost) {
-        platform?.remove(from: host)
+        // Another surface has the layer already.
+        guard platform?.host === host else { return }
+        platform?.remove()
         platform = nil
         liveRenderer = nil
     }

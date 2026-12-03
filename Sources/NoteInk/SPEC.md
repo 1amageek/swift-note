@@ -129,6 +129,9 @@ custom Pencil drawing (iOS 18+); `rollAngle` needs iOS 17.5 and Apple Pencil Pro
   eraser drag first commits the waiting strokes with the values they have, so it acts on
   what is drawn; so does detaching the layer from its surface. A stroke's edit goes to the
   edit handler the layer had when the stroke began.
+- I-IN-12: A layer is on one surface at a time. A new surface may come before the old one
+  goes away (an app showing another document): the layer leaves the old one when it takes
+  the new one, and the old one going away changes nothing.
 - I-IN-5: A cancelled touch (`touchesCancelled`) discards its stroke: no edit.
 - I-IN-6: While a Pencil stroke is active, finger touches start and continue no
   NoteCore interaction (palm rejection); a NoteCore interaction running when the
@@ -324,6 +327,7 @@ Sources/NoteInk/
 | Transition table: claim, live, one add, predicted never stored, estimated updates before and after the end, timeout, no longer expected, cancel, claimed, blocked, rejected | `InkStrokeCaptureTests` (a mutant committing predicted samples fails it) |
 | On a real `Note`: claim, world samples and width at zoom 2, live layer kept until a pass drew the stroke, pass drawing, pan alignment; eraser along its path in one edit; Pencil-taking content, claimed stroke, rejected stroke; estimated timeout; image export | `NoteCoreTests/InkIntegrationTests` (mutants: live cleared at commit, eraser by points only, both fail it) |
 | I-IN-11 the next stroke while one waits, edits in drawing order, updates to the stroke that expects them, eraser and detach commit the waiting ones, each edit to its own handler | `InkLayerTests` (every order of ends, settles and timeouts of three strokes; mutants: a waiting stroke refuses the next one, edits emitted as they settle, both fail it) |
+| I-IN-12 a new surface before the old one goes away: live layer, input and strokes | `InkLayerTests.surfaceReplaced` (fails without it) |
 | I-R-4 a move is drawn at once; the estimated updates of one turn are drawn once, also without a layout; an unchanged stroke is not rebuilt | `InkLayerTests.updatesDrawOnce` |
 | Sample renders on macOS and on the iPad simulator | Xcode Preview "Ink" |
 | iOS build of Ink and SwiftNote | `xcodebuild -destination 'generic/platform=iOS Simulator'` |

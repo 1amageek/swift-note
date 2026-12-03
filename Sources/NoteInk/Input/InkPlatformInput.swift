@@ -12,6 +12,7 @@ import UIKit
 /// The UIKit side of an `InkLayer` on one surface host.
 @MainActor
 final class InkPlatformInput {
+    let host: NoteInputHost
     let recognizer: InkPencilGestureRecognizer
     let live: InkLiveLayer
     let pencilInteraction: UIPencilInteraction
@@ -19,6 +20,7 @@ final class InkPlatformInput {
     let pencilDelegate: InkPencilInteractionDelegate
 
     init(layer: InkLayer, host: NoteInputHost) {
+        self.host = host
         recognizer = InkPencilGestureRecognizer(layer: layer)
         let overlay = host.overlayView
         live = InkLiveLayer(
@@ -34,7 +36,7 @@ final class InkPlatformInput {
         host.view.addInteraction(pencilInteraction)
     }
 
-    func remove(from host: NoteInputHost) {
+    func remove() {
         host.view.removeGestureRecognizer(recognizer)
         host.view.removeGestureRecognizer(hover)
         host.view.removeInteraction(pencilInteraction)
@@ -44,13 +46,17 @@ final class InkPlatformInput {
 
 extension InkLayer {
     func installPlatformInput(in host: NoteInputHost) {
+        // The old surface may go away after the new one comes: its input leaves now.
+        platform?.remove()
         let input = InkPlatformInput(layer: self, host: host)
         platform = input
         liveRenderer = input.live
     }
 
     func uninstallPlatformInput(from host: NoteInputHost) {
-        platform?.remove(from: host)
+        // Another surface has the layer already.
+        guard platform?.host === host else { return }
+        platform?.remove()
         platform = nil
         liveRenderer = nil
     }
