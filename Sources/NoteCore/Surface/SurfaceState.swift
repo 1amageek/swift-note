@@ -367,6 +367,7 @@ final class SurfaceState<ID: Hashable & Sendable> {
         frame: (ID) -> CGRect?, joints: (ID) -> [NoteJoint]? = { _ in nil },
         hierarchy: InteractionMachine<ID>.HierarchyProbe? = nil
     ) {
+        if case .idle = machine.mode { return }
         apply(machine.appDataChanged(frame: frame, joints: joints, hierarchy: hierarchy))
     }
 
