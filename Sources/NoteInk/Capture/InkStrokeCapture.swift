@@ -76,6 +76,9 @@ struct InkStrokeCapture: Sendable {
 
     var isExpectingUpdates: Bool { !expecting.isEmpty }
 
+    /// Whether a sample still expects an update with this index.
+    func expectsUpdate(_ updateIndex: Int) -> Bool { expecting[updateIndex] != nil }
+
     /// True from the first sample until the live layer is cleared.
     var showsLive: Bool {
         switch phase {

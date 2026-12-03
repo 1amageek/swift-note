@@ -56,6 +56,12 @@ pixel eraser), `vanished` (touched strokes the app removed during the drag) and
 | The dimming stays after the drag ends | `DimmedWhileErasing` violated |
 | The edit also lists touched strokes the app removed during the drag | `OneEdit` violated |
 
+## Several strokes (I-IN-11)
+
+The model is of one touch and did not change: each stroke keeps its own lifecycle. Strokes
+that wait for estimated values at the same time are outside it; their order is checked by
+enumeration in Swift (`InkLayerTests`), not by TLC.
+
 ## Transition table for `InkStrokeCapture` (pure state machine)
 
 States: `idle`, `active(origin)`, `ended`, `committed`, `cancelled`, `done`; origin is

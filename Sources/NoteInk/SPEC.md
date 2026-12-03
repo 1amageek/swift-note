@@ -122,6 +122,13 @@ custom Pencil drawing (iOS 18+); `rollAngle` needs iOS 17.5 and Apple Pencil Pro
   expects updates (all arrived or were declared no longer expected), or after a
   bounded wait whose owner is the Ink configuration (O-INK-4); its samples then keep
   the values they have. The stroke stays visible throughout (I-R-4).
+- I-IN-11: A stroke that waits for its estimated values does not hold up the next touch:
+  the next stroke begins and is drawn while it waits. Edits are emitted in the order the
+  strokes were drawn, so a stroke that settled waits for the ones before it (each bounded
+  by its own wait, I-IN-4). An update goes to the stroke that still expects its index. An
+  eraser drag first commits the waiting strokes with the values they have, so it acts on
+  what is drawn; so does detaching the layer from its surface. A stroke's edit goes to the
+  edit handler the layer had when the stroke began.
 - I-IN-5: A cancelled touch (`touchesCancelled`) discards its stroke: no edit.
 - I-IN-6: While a Pencil stroke is active, finger touches start and continue no
   NoteCore interaction (palm rejection); a NoteCore interaction running when the
@@ -208,7 +215,9 @@ tiles hold 120 Hz at zoom 1 and 0.25; a dense 512 pt tile rasterizes in 5–9 ms
   blank.
 - I-R-4: The active stroke (and its predicted samples) is drawn in a screen-space
   UIKit layer above the surface (N-INPUT-1), updated directly in the input path, not
-  through SwiftUI state. It stays until a Canvas pass has drawn a layer revision that
+  through SwiftUI state. Estimated updates of one turn are drawn together, once, when the
+  turn's transaction commits (or in the next turn, where no commit lays the layer out); a
+  move draws them with it. A stroke that did not change is not rebuilt. It stays until a Canvas pass has drawn a layer revision that
   contains the committed stroke (N-LAYER-1), so the stroke is never missing for a
   frame; at most one frame shows both (the same pixels).
 - I-R-5: Committed strokes not yet in their tiles at the current level are drawn as
@@ -314,6 +323,8 @@ Sources/NoteInk/
 | I-R-1..I-R-7 levels, render then image, pending adds (also while re-rendering), erase as vectors, level fallback, LRU, appearance reset | `InkTileTests` (a mutant that drops pending strokes at render start fails it) |
 | Transition table: claim, live, one add, predicted never stored, estimated updates before and after the end, timeout, no longer expected, cancel, claimed, blocked, rejected | `InkStrokeCaptureTests` (a mutant committing predicted samples fails it) |
 | On a real `Note`: claim, world samples and width at zoom 2, live layer kept until a pass drew the stroke, pass drawing, pan alignment; eraser along its path in one edit; Pencil-taking content, claimed stroke, rejected stroke; estimated timeout; image export | `NoteCoreTests/InkIntegrationTests` (mutants: live cleared at commit, eraser by points only, both fail it) |
+| I-IN-11 the next stroke while one waits, edits in drawing order, updates to the stroke that expects them, eraser and detach commit the waiting ones, each edit to its own handler | `InkLayerTests` (every order of ends, settles and timeouts of three strokes; mutants: a waiting stroke refuses the next one, edits emitted as they settle, both fail it) |
+| I-R-4 a move is drawn at once; the estimated updates of one turn are drawn once, also without a layout; an unchanged stroke is not rebuilt | `InkLayerTests.updatesDrawOnce` |
 | Sample renders on macOS and on the iPad simulator | Xcode Preview "Ink" |
 | iOS build of Ink and SwiftNote | `xcodebuild -destination 'generic/platform=iOS Simulator'` |
 | O-INK-8 Mac pointer drawing with real window events: off moves cards; on draws (claim, live layer, one add in world space, no force, drawn by the pass); a Pencil-taking content gets the press; eraser; scrolling still pans | `NoteCoreTests/InkPointerTests` |

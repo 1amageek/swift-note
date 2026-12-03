@@ -71,6 +71,11 @@ public final class InkLayer {
     @ObservationIgnored private(set) var measuresForce: Bool?
     /// The stroke or eraser drag in progress.
     @ObservationIgnored private(set) var capture: InkStrokeCapture?
+    /// The edit handler when `capture` began: its edit goes there (I-IN-11).
+    @ObservationIgnored private var captureHandler: ((InkEdit) -> Void)?
+    /// Ended strokes whose edit is not emitted yet, in drawing order: they wait for their
+    /// estimated values or for a stroke before them (I-IN-11).
+    @ObservationIgnored private(set) var settling: [(capture: InkStrokeCapture, handler: ((InkEdit) -> Void)?)] = []
     /// Committed strokes still shown by the live layer until a pass draws them.
     @ObservationIgnored private(set) var handoffs: [UUID: InkStrokeCapture] = [:]
     /// The eraser of the drag in progress.
@@ -286,24 +291,26 @@ public final class InkLayer {
         if blocked {
             return false
         }
+        // The eraser acts on what is drawn, also on strokes still waiting (I-IN-11).
+        if erasing { commitSettling() }
         capture = next
+        captureHandler = editHandler
         perform(effects)
         if erasing { erase(at: world.sample) }
         return true
     }
 
     func moved(_ measured: [InkCapturedSample], predicted: [InkCapturedSample]) {
-        guard var current = capture, let host else { return }
+        guard let phase = capture?.phase, let host else { return }
         let viewport = host.viewport
         let world = measured.map { worldSample($0, viewport: viewport) }
-        if current.phase == .active(.eraser) {
+        if phase == .active(.eraser) {
             for sample in world { erase(at: sample.sample) }
-            capture = current
             refreshLive()
             return
         }
-        let effects = current.move(world, predicted: predicted.map { worldSample($0, viewport: viewport).sample })
-        capture = current
+        // In place: a copy of the capture would copy its samples on every event.
+        let effects = capture?.move(world, predicted: predicted.map { worldSample($0, viewport: viewport).sample }) ?? []
         perform(effects)
     }
 
@@ -311,44 +318,51 @@ public final class InkLayer {
     func updated(_ updateIndex: Int, with values: InkCapturedSample, final: Bool) {
         guard let host else { return }
         let world = worldSample(values, viewport: host.viewport).sample
-        if var current = capture {
-            let effects = current.update(updateIndex, with: world, final: final)
-            capture = current
-            perform(effects)
-            if capture?.phase == .committed { handOff() }
+        if let waiting = settling.firstIndex(where: { $0.capture.expectsUpdate(updateIndex) }) {
+            _ = settling[waiting].capture.update(updateIndex, with: world, final: final)
+            emitSettled()
+        } else if capture != nil {
+            // A turn brings several updates: they are drawn together (I-R-4).
+            let effects = capture?.update(updateIndex, with: world, final: final) ?? []
+            if effects.contains(.showLive) { liveRenderer?.setNeedsRender() }
         }
     }
 
     func noLongerExpected(_ updateIndex: Int) {
-        guard var current = capture else { return }
-        let effects = current.noLongerExpected(updateIndex)
-        capture = current
-        perform(effects)
-        if capture?.phase == .committed { handOff() }
+        if let waiting = settling.firstIndex(where: { $0.capture.expectsUpdate(updateIndex) }) {
+            _ = settling[waiting].capture.noLongerExpected(updateIndex)
+            emitSettled()
+        } else if capture != nil {
+            let effects = capture?.noLongerExpected(updateIndex) ?? []
+            perform(effects)
+        }
     }
 
     func ended() {
         guard var current = capture else { return }
         let erasing = current.phase == .active(.eraser)
         let effects = current.end()
-        capture = current
-        perform(effects)
         if erasing {
+            capture = current
+            perform(effects)
             finishErasing(commit: true)
             return
         }
-        switch current.phase {
-        case .committed:
-            handOff()
-        case .ended:
+        capture = nil
+        let isStroke = current.phase == .ended || current.phase == .committed
+        // The stroke waits its turn, so the next touch can begin now (I-IN-11).
+        if isStroke { settling.append((current, captureHandler)) }
+        captureHandler = nil
+        perform(effects)
+        guard isStroke else { return }
+        emitSettled()
+        if current.phase == .ended {
             let id = current.id
             let timeout = estimatedUpdateTimeout
             Task { [weak self] in
                 do { try await Task.sleep(for: timeout) } catch { return }
                 self?.timeOut(id)
             }
-        default:
-            capture = nil
         }
     }
 
@@ -357,28 +371,40 @@ public final class InkLayer {
         let erasing = current.phase == .active(.eraser)
         let effects = current.cancel()
         capture = nil
+        captureHandler = nil
         perform(effects)
         if erasing { finishErasing(commit: false) }
         refreshLive()
     }
 
-    private func timeOut(_ id: UUID) {
-        guard var current = capture, current.id == id else { return }
-        let effects = current.timeout()
-        capture = current
-        perform(effects)
-        if capture?.phase == .committed { handOff() }
+    func timeOut(_ id: UUID) {
+        guard let waiting = settling.firstIndex(where: { $0.capture.id == id }) else { return }
+        _ = settling[waiting].capture.timeout()
+        emitSettled()
     }
 
-    /// The committed stroke moves from the capture to the handoffs: the next stroke can
-    /// begin while this one waits for a pass. The next pass tells whether the app stored
-    /// it; if no pass comes (the app changed nothing), the answer is taken after
-    /// `estimatedUpdateTimeout`.
-    private func handOff() {
-        guard let current = capture, current.phase == .committed else { return }
+    /// Commits every waiting stroke with the values it has (I-IN-11).
+    private func commitSettling() {
+        for index in settling.indices { _ = settling[index].capture.timeout() }
+        emitSettled()
+    }
+
+    /// Emits the edits of the strokes that settled, in drawing order, up to the first that
+    /// still waits.
+    private func emitSettled() {
+        while let first = settling.first, first.capture.phase == .committed {
+            settling.removeFirst()
+            handOff(first.capture)
+            first.handler?(.add(first.capture.stroke))
+        }
+    }
+
+    /// A committed stroke is shown by the live layer until a pass draws it. The next pass
+    /// tells whether the app stored it; if no pass comes (the app changed nothing), the
+    /// answer is taken after `estimatedUpdateTimeout`.
+    private func handOff(_ current: InkStrokeCapture) {
         if let measured = current.measuresForce { measuresForce = measured }
         handoffs[current.id] = current
-        capture = nil
         refreshLive()
         let id = current.id
         let wait = estimatedUpdateTimeout
@@ -439,6 +465,8 @@ public final class InkLayer {
         eraserDimmed = [:]
         eraserDisc = nil
         capture = nil
+        let handler = captureHandler
+        captureHandler = nil
         refreshLive()
         guard commit else { return }
         if erasesParts {
@@ -447,13 +475,13 @@ public final class InkLayer {
                 return InkSplit(original: stroke, pieces: InkErasing.pieces(of: stroke, remaining: left))
             }
             guard !splits.isEmpty else { return }
-            editHandler?(.split(splits))
+            handler?(.split(splits))
             return
         }
         guard !marks.isEmpty else { return }
         let strokes = index.order.filter(marks.contains).compactMap { index.entries[$0]?.stroke }
         guard !strokes.isEmpty else { return }
-        editHandler?(.erase(strokes))
+        handler?(.erase(strokes))
     }
 
     private func perform(_ effects: [InkStrokeCapture.Effect]) {
@@ -462,7 +490,8 @@ public final class InkLayer {
             case .claim: host?.claimInput()
             case .release: host?.releaseInput()
             case .showLive, .clearLive: refreshLive()
-            case .emit(let edit): editHandler?(edit)
+            // A stroke's edit goes out in its turn (`emitSettled`).
+            case .emit: break
             case .report(let phase): onClaimedStroke?(phase)
             }
         }
@@ -470,13 +499,14 @@ public final class InkLayer {
 
     // MARK: - Live layer (I-R-4)
 
-    /// Strokes the live layer shows now: committed ones awaiting a pass, then the one in
-    /// progress with its prediction. Eraser marks are shown dimmed.
+    /// Strokes the live layer shows now: committed ones awaiting a pass, those waiting for
+    /// their values, then the one in progress with its prediction. Eraser marks are shown
+    /// dimmed.
     var liveStrokes: [(id: UUID, samples: [InkSample], kind: InkKind, color: InkColor, width: Double)] {
         var result = handoffs.values.filter(\.showsLive).sorted { $0.id.uuidString < $1.id.uuidString }
             .map { ($0.id, $0.samples, $0.kind, $0.color, $0.width) }
-        if let capture, capture.showsLive {
-            var samples = capture.samples + capture.predicted
+        for capture in settling.map(\.capture) + (capture.map { [$0] } ?? []) where capture.showsLive {
+            var samples = capture.predicted.isEmpty ? capture.samples : capture.samples + capture.predicted
             // Force is still captured (a Pencil with pressure is recognized at its commit),
             // but a Pencil known to measure none is drawn as it will be committed (I-D-7).
             if measuresForce == false {
@@ -498,8 +528,12 @@ public final class InkLayer {
     }
 
     private func refreshLive() {
-        guard let host else { return }
-        liveRenderer?.render(live: liveStrokes, dimmed: dimmedPaths, viewport: host.viewport)
+        liveRenderer?.render()
+    }
+
+    /// What the live layer draws now; nil without a surface.
+    var liveContent: InkLiveContent? {
+        host.map { InkLiveContent(strokes: liveStrokes, dimmed: dimmedPaths, viewport: $0.viewport) }
     }
 
     private func worldSample(_ captured: InkCapturedSample, viewport: Viewport) -> InkCapturedSample {
@@ -517,6 +551,7 @@ public final class InkLayer {
     func detach(_ host: NoteInputHost) {
         guard self.host === host else { return }
         if capture != nil { cancelled() }
+        commitSettling()
         self.host = nil
     }
 }
@@ -541,14 +576,20 @@ extension InkLayer: NoteInputExtension {
     }
 }
 
-/// Draws the live layer (I-R-4); the iOS adapter implements it with Core Animation.
+/// What the live layer draws.
+struct InkLiveContent {
+    var strokes: [(id: UUID, samples: [InkSample], kind: InkKind, color: InkColor, width: Double)]
+    var dimmed: [Path]
+    var viewport: Viewport
+}
+
+/// Draws the live layer (I-R-4); the platform adapters implement it with Core Animation.
 @MainActor
 protocol InkLiveRendering: AnyObject {
-    func render(
-        live: [(id: UUID, samples: [InkSample], kind: InkKind, color: InkColor, width: Double)],
-        dimmed: [Path],
-        viewport: Viewport
-    )
+    /// Draws the layer's `liveContent` now.
+    func render()
+    /// Draws it once at the end of this main-thread turn, unless `render` comes first.
+    func setNeedsRender()
 }
 
 /// Which handed-off strokes a Canvas pass drew: written by the renderer (any thread),

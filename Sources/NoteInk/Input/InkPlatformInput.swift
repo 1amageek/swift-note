@@ -20,7 +20,11 @@ final class InkPlatformInput {
 
     init(layer: InkLayer, host: NoteInputHost) {
         recognizer = InkPencilGestureRecognizer(layer: layer)
-        live = InkLiveLayer(view: host.overlayView)
+        let overlay = host.overlayView
+        live = InkLiveLayer(
+            in: overlay.layer, layer: layer, dimColor: UIColor.systemBackground.withAlphaComponent(0.7).cgColor,
+            colorScheme: { [weak overlay] in overlay?.traitCollection.userInterfaceStyle == .dark ? .dark : .light }
+        )
         pencilDelegate = InkPencilInteractionDelegate(layer: layer, host: host)
         pencilInteraction = UIPencilInteraction(delegate: pencilDelegate)
         hover = UIHoverGestureRecognizer(target: pencilDelegate, action: #selector(InkPencilInteractionDelegate.hovered(_:)))
@@ -169,63 +173,6 @@ final class InkPencilGestureRecognizer: UIGestureRecognizer {
         )
         let expects = !predicted && !touch.estimatedPropertiesExpectingUpdates.isEmpty
         return InkCapturedSample(sample: sample, updateIndex: expects ? touch.estimationUpdateIndex?.intValue : nil)
-    }
-}
-
-/// The live layer (I-R-4): Core Animation shape layers in the surface's screen overlay,
-/// updated directly from input, never through SwiftUI.
-@MainActor
-final class InkLiveLayer: InkLiveRendering {
-    private let container = CALayer()
-    private var shapes: [UUID: CAShapeLayer] = [:]
-    private let dimmed = CAShapeLayer()
-    private weak var view: UIView?
-
-    init(view: UIView) {
-        self.view = view
-        container.frame = view.bounds
-        view.layer.addSublayer(container)
-        dimmed.fillColor = UIColor.systemBackground.withAlphaComponent(0.7).cgColor
-        container.addSublayer(dimmed)
-    }
-
-    func removeFromSuperlayer() {
-        container.removeFromSuperlayer()
-    }
-
-    func render(
-        live: [(id: UUID, samples: [InkSample], kind: InkKind, color: InkColor, width: Double)],
-        dimmed marked: [Path],
-        viewport: Viewport
-    ) {
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        container.frame = container.superlayer?.bounds ?? container.frame
-        var transform = CGAffineTransform(translationX: viewport.offset.x, y: viewport.offset.y)
-        transform = transform.scaledBy(x: viewport.zoom, y: viewport.zoom)
-        let scheme: ColorScheme = view?.traitCollection.userInterfaceStyle == .dark ? .dark : .light
-        var keep = Set<UUID>()
-        for stroke in live {
-            keep.insert(stroke.id)
-            let shape = shapes[stroke.id] ?? {
-                let layer = CAShapeLayer()
-                container.insertSublayer(layer, below: dimmed)
-                shapes[stroke.id] = layer
-                return layer
-            }()
-            let path = InkOutline.path(samples: stroke.samples, kind: stroke.kind, width: stroke.width).applying(transform)
-            shape.path = path.cgPath
-            shape.fillColor = stroke.color.cgColor(in: scheme)
-            shape.fillRule = .nonZero
-        }
-        for (id, shape) in shapes where !keep.contains(id) {
-            shape.removeFromSuperlayer()
-            shapes[id] = nil
-        }
-        var dimPath = Path()
-        for path in marked { dimPath.addPath(path) }
-        dimmed.path = dimPath.applying(transform).cgPath
-        CATransaction.commit()
     }
 }
 

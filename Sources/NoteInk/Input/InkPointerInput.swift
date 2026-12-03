@@ -16,7 +16,14 @@ final class InkPlatformInput {
         capture.frame = host.view.bounds
         capture.autoresizingMask = [.width, .height]
         host.view.addSubview(capture)
-        live = InkLiveLayer(view: host.overlayView)
+        let overlay = host.overlayView
+        overlay.wantsLayer = true
+        live = InkLiveLayer(
+            in: overlay.layer, layer: layer, dimColor: NSColor.windowBackgroundColor.withAlphaComponent(0.7).cgColor,
+            colorScheme: { [weak overlay] in
+                overlay?.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? .dark : .light
+            }
+        )
     }
 
     func remove(from host: NoteInputHost) {
@@ -106,66 +113,6 @@ final class InkPointerCaptureView: NSView {
             roll: isTablet ? Double(event.rotation) * .pi / 180 : nil
         )
         return InkCapturedSample(sample: sample, updateIndex: nil)
-    }
-}
-
-/// The live layer (I-R-4) on macOS: Core Animation shape layers in the surface's overlay.
-@MainActor
-final class InkLiveLayer: InkLiveRendering {
-    private let container = CALayer()
-    private var shapes: [UUID: CAShapeLayer] = [:]
-    private let dimmed = CAShapeLayer()
-    private weak var view: NSView?
-
-    init(view: NSView) {
-        self.view = view
-        view.wantsLayer = true
-        container.frame = view.bounds
-        container.isGeometryFlipped = false
-        view.layer?.addSublayer(container)
-        dimmed.fillColor = NSColor.windowBackgroundColor.withAlphaComponent(0.7).cgColor
-        container.addSublayer(dimmed)
-    }
-
-    func removeFromSuperlayer() {
-        container.removeFromSuperlayer()
-    }
-
-    /// Strokes the live layer draws now (for tests).
-    var shownIDs: Set<UUID> { Set(shapes.keys) }
-
-    func render(
-        live: [(id: UUID, samples: [InkSample], kind: InkKind, color: InkColor, width: Double)],
-        dimmed marked: [Path],
-        viewport: Viewport
-    ) {
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        container.frame = view?.bounds ?? container.frame
-        var transform = CGAffineTransform(translationX: viewport.offset.x, y: viewport.offset.y)
-        transform = transform.scaledBy(x: viewport.zoom, y: viewport.zoom)
-        let scheme: ColorScheme = view?.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? .dark : .light
-        var keep = Set<UUID>()
-        for stroke in live {
-            keep.insert(stroke.id)
-            let shape = shapes[stroke.id] ?? {
-                let layer = CAShapeLayer()
-                container.insertSublayer(layer, below: dimmed)
-                shapes[stroke.id] = layer
-                return layer
-            }()
-            shape.path = InkOutline.path(samples: stroke.samples, kind: stroke.kind, width: stroke.width).applying(transform).cgPath
-            shape.fillColor = stroke.color.cgColor(in: scheme)
-            shape.fillRule = .nonZero
-        }
-        for (id, shape) in shapes where !keep.contains(id) {
-            shape.removeFromSuperlayer()
-            shapes[id] = nil
-        }
-        var dimPath = Path()
-        for path in marked { dimPath.addPath(path) }
-        dimmed.path = dimPath.applying(transform).cgPath
-        CATransaction.commit()
     }
 }
 #endif
