@@ -84,6 +84,8 @@ public struct Note<ID: Hashable & Sendable, Contents: NoteContent>: View where C
         connectorIndex.sync(declaration.connectors, contents: index, cellSize: configuration.gridCellSize)
         state.ports.prune { [index] id in index.positionByID[id] != nil }
         state.dragRegions.prune { [index] id in index.positionByID[id] != nil }
+        state.slots.prune { [index] id in index.positionByID[id] != nil }
+        state.neededSlotFrames = { [index, slots = state.slots] in SlotPlacement.frames(index: index, slots: slots) }
         state.viewportBinding = viewport
         state.isReadOnly = configuration.isReadOnly
         state.allowsPan = configuration.allowsPan
@@ -173,6 +175,7 @@ public struct Note<ID: Hashable & Sendable, Contents: NoteContent>: View where C
                 joints: { id in connectorIndex.positionByID[id].map { connectorIndex.records[$0].connection.joints } },
                 hierarchy: NoteHierarchy.probe(index)
             )
+            state.fitSlots()
         }
         .onChange(of: index.issueRevision, initial: true) {
             let issues = index.issues

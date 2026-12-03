@@ -78,6 +78,8 @@ final class DemoBoard {
             }
             setFrames([change.id: change.after], actionName: "Resize")
             lastEvent = "Resized to \(Int(change.after.width)) × \(Int(change.after.height))"
+        case .fitSlots(let changes):
+            for change in changes { item(change.id)?.frame = change.after }
         case .autoResize(let change):
             // The frame follows the text or table: part of the edit that caused it, not an
             // undo step of its own.

@@ -21,6 +21,8 @@ class ContentSource<ID: Hashable & Sendable> {
     /// Adds the IDs of loading contents (Stage 3f D-4); nothing when none are declared.
     func collectLoading(into ids: inout Set<ID>) {}
     func takesPencil(at offset: Int) -> Bool { false }
+    /// Whether the content may be dropped into a slot (Stage 3k S-4).
+    func fillsSlots(at offset: Int) -> Bool { false }
 }
 
 @MainActor
@@ -42,9 +44,9 @@ where Data.Element: Identifiable, Data.Element.ID: Sendable {
         let frame = declaration.frame
         let rotation = declaration.rotation, parent = declaration.parent
         let isLocked = declaration.isLocked, isContainer = declaration.isContainer
-        let isBehind = declaration.isBehindConnectors
+        let isBehind = declaration.isBehindConnectors, heldAs = declaration.heldAs
         // Most collections declare none of these: their elements pay only for the frame.
-        let declaresProperties = rotation != nil || parent != nil || isLocked != nil || isContainer != nil || isBehind != nil
+        let declaresProperties = rotation != nil || parent != nil || isLocked != nil || isContainer != nil || isBehind != nil || heldAs != nil
         for (offset, element) in declaration.data.enumerated() {
             guard builder.append(element.id, frame: element[keyPath: frame], source: source, offset: offset),
                   declaresProperties else { continue }
@@ -55,6 +57,7 @@ where Data.Element: Identifiable, Data.Element.ID: Sendable {
                 isContainer: isContainer?(element),
                 isBehindConnectors: isBehind?(element)
             )
+            if let name = heldAs?(element) { builder.heldNames[builder.ids.count - 1] = name }
         }
     }
 
@@ -74,4 +77,5 @@ where Data.Element: Identifiable, Data.Element.ID: Sendable {
         for element in declaration.data where isLoading(element) { ids.insert(element.id) }
     }
     override func takesPencil(at offset: Int) -> Bool { declaration.takesPencil(element(offset)) }
+    override func fillsSlots(at offset: Int) -> Bool { declaration.fillsSlots(element(offset)) }
 }

@@ -23,6 +23,8 @@ final class SurfaceState<ID: Hashable & Sendable> {
     let selectionMirror = SelectionMirror<ID>()
     /// Ports declared by content views.
     let ports = PortRegistry<ID>()
+    /// Slots declared by content views (Stage 3k).
+    let slots = SlotRegistry<ID>()
     /// Live contents (LiveNode).
     let live = LiveCoordinator()
     /// Drag regions declared by content views (Stage 3d T-5).
@@ -102,6 +104,41 @@ final class SurfaceState<ID: Hashable & Sendable> {
         editHandler?(.autoResize(NoteFrameChange(id: id, before: frame, after: target)))
     }
 
+
+    /// The frames held contents need at the app's frames (Stage 3k S-2), set by `Note`.
+    @ObservationIgnored var neededSlotFrames: () -> [(id: ID, parent: ID, frame: CGRect, needed: CGRect)] = { [] }
+    /// The frame each held content was asked from and for, so a declined report is not
+    /// repeated (S-3).
+    @ObservationIgnored private var lastSlotFit: [ID: (from: CGRect, to: CGRect)] = [:]
+
+    func declareSlots(_ id: ID, slots list: [NoteSlot], size: CGSize) {
+        if slots.declare(id, slots: list, size: size) { fitSlots() }
+    }
+
+    /// S-2, S-3: reports the frames held contents need and do not have. Called outside view
+    /// updates.
+    func fitSlots() {
+        guard !isReadOnly else { return }
+        let needed = neededSlotFrames()
+        if needed.isEmpty {
+            if !lastSlotFit.isEmpty { lastSlotFit = [:] }
+            return
+        }
+        let overrides = machine.overrides
+        var changes: [NoteFrameChange<ID>] = []
+        var asked: [ID: (from: CGRect, to: CGRect)] = [:]
+        for item in needed where overrides[item.id] == nil && overrides[item.parent] == nil {
+            let tolerance = Self.fitTolerance
+            let fits = abs(item.frame.minX - item.needed.minX) < tolerance && abs(item.frame.minY - item.needed.minY) < tolerance
+                && abs(item.frame.width - item.needed.width) < tolerance && abs(item.frame.height - item.needed.height) < tolerance
+            guard !fits else { continue }
+            asked[item.id] = (item.frame, item.needed)
+            if let last = lastSlotFit[item.id], last.from == item.frame, last.to == item.needed { continue }
+            changes.append(NoteFrameChange(id: item.id, before: item.frame, after: item.needed))
+        }
+        lastSlotFit = asked
+        if !changes.isEmpty { editHandler?(.fitSlots(changes)) }
+    }
 
     /// The host's click count of a press at `point` (surface space). A press the pointer
     /// gesture never sees (one on a live editor) stays unpaired and is dropped by the
@@ -281,7 +318,7 @@ final class SurfaceState<ID: Hashable & Sendable> {
         machine.move(to: point, contents: contents, connectTarget: connectTarget)
     }
 
-    func releasePointer(isPresent: (ID) -> Bool, dropTarget: ((ID, CGRect) -> ID?)? = nil) {
+    func releasePointer(isPresent: (ID) -> Bool, dropTarget: ((ID, CGRect) -> InteractionMachine<ID>.DropTarget)? = nil) {
         apply(machine.release(selection: selection, isPresent: isPresent, dropTarget: dropTarget))
     }
 

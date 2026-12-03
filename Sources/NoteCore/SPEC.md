@@ -1921,3 +1921,110 @@ extension points; their tables have no merges, and an unmerged table lays out an
 the same lines as before, `gridSkipsMerges`), the table UI on iPad with touches, and the
 pan benchmark with tables (an unmerged table adds one empty-array lookup per cell to its
 layout).
+
+# NoteCore — Stage 3k Contract (Slots: a Content in a Place of Another)
+
+Status: implemented and verified (2026-12-04). A content can offer places, slots, that
+hold other contents of the note: a table's cells are slots. A held content stays a content
+like any other (its own view, selection, ports, connectors, live view and edits); the slot
+only decides where it is. The note knows names and rectangles, never what a held content
+is: what may be held, when, and what it means are the app's.
+
+```text
+content view ── declares slots (name, rectangle, what it holds) ──▶ note
+app          ── declares which name each content is held under ───▶ note
+note         ── reports the frames held contents need, and drops into slots ──▶ app
+```
+
+## Public contract (additions)
+
+```swift
+NoteSlot(name:frame:holds:accepts:)                 // a place, in the view's coordinates
+@Environment(\.noteContentSlots) var declareSlots    // declareSlots?([NoteSlot], size:)
+NoteContents.heldAs { element -> String? }           // the name its parent holds it under
+NoteContents.fillsSlots { element -> Bool }          // may be dropped into a slot
+NoteEdit.fitSlots([NoteFrameChange])                 // frames held contents need
+NoteParentChange.slot                                // the slot a content was dropped into
+NoteSelectionContext.dropSlot                        // where a release would land
+
+NoteTableContent
+    held: [NoteTableHeldContent]                     // name, cell, aspect ratio
+    hold(_:at:aspectRatio:) -> Bool, release(_:), setAspectRatio(_:of:)
+    heldContent(at:), cell(holding:), canHold(at:)
+    geometry(font:style:) -> NoteTableGeometry       // cell rectangles without a view
+NoteTable(content:..., acceptsContents:)
+NoteTable.slot(row:column:), NoteTable.cell(ofSlot:)
+```
+
+## Slots (S)
+
+- S-1 A declaration replaces the content's previous one, is kept while its view is not
+  resident and is dropped with the content, as ports are. Slots scale with the frame until
+  the view declares again.
+- S-2 A content is held when its parent (G-1) declares a slot whose `holds` is the name the
+  content is declared `heldAs`. Its frame is that slot's rectangle in the parent's frame.
+  When the app's frame differs (tolerance as F-2), the note reports every differing frame
+  of the pass in one `fitSlots`. It is not an operation of the user. A rotated parent holds
+  nothing.
+- S-3 Frames are compared after a slot declaration and after the app's data changed, both
+  outside a view update. A report is repeated only after the app's frame or the slot's
+  frame changed, so an app that declines is not asked again. A content that is, or whose
+  parent is, in an active drag or resize is compared after it ends. A read-only note
+  reports none (RO-1).
+- S-4 Releasing a drag that moved puts each moved root declared `fillsSlots` whose center
+  is in a slot that accepts and holds no present child of that content into it: the move
+  edit's parent change carries the content as `after` and the slot's name, also when the
+  parent stays the same. The front-most such content that is not moving, pinned or a
+  descendant wins; a slot takes one content per release. Slots come before containers
+  (G-3). A root released in the slot that holds it keeps its place (no parent change).
+  Released elsewhere, G-3 applies.
+- S-5 While a drag would end in a slot, `NoteSelectionContext.dropSlot` is that slot on
+  screen; the standard decoration outlines it.
+- S-6 Nothing else changes for a held content: hit testing finds it before its parent
+  (G-5), it moves and is deleted with it (G-2, G-4); drawing stays in data order, the app
+  keeps it after its parent.
+
+## Tables (TS)
+
+- TS-1 A cell holds at most one name and a name is held once. `hold` refuses (false, no
+  change) a cell that is outside, already holds, or has text, a name already held, and an
+  aspect ratio that is not finite or not positive. A covered cell means its merge's anchor.
+- TS-2 Writing text into a holding cell changes nothing.
+- TS-3 Inserting moves held names with their cells. Removing a row or column releases the
+  names of its cells, except a merge's anchor that survives the removal, which keeps its
+  name. The contents themselves are the app's: the note only no longer places them.
+- TS-4 `merge` refuses a range with two held names, or with one and any text; the anchor
+  keeps the name of a range with one. Unmerging leaves the name in the anchor.
+- TS-5 A holding cell needs the height its aspect ratio gives at the cell's width inside
+  the padding, plus the padding; a merge over rows grows as for text (TL-2).
+- TS-6 Normalization drops a name outside the table, held twice, in a cell that already
+  holds, with an invalid ratio, or in a cell with text (text is never lost). Data without
+  `held` decodes with none; a table without held names encodes without the key, as before.
+- TS-7 A table declares one slot per holding cell (its rectangle inside the padding) and,
+  with `acceptsContents`, one accepting slot per cell without text or a name. A table
+  without either declares none.
+- TS-8 Editing: a holding cell takes no focus (Tab, Shift-Tab, Return, clicks and the app's
+  focus skip it). The edited table is drawn above the Canvas (Z-4), so it leaves its
+  holding cells unpainted: the contents in them show through, where they are.
+
+## Verification plan
+
+Unit tests per rule, each rejected by a mutant. Window tests (macOS): S-2 and S-3 on a
+real table that grows, S-4 with real drags, TS-8 by pixels. The table pan benchmark for
+tables without held names (no slot work). No TLA+ model: the interaction machine keeps its
+states; only the drop target of a release carries a slot.
+
+## Stage 3k verification (2026-12-04)
+
+| Contract | Evidence |
+|---|---|
+| S-1 scaling, S-2 needed frames, S-4 accepting, occupied, taken, locked and rotated | `SlotPlacementTests` |
+| S-2, S-3 a held content follows a growing row, a moved table and a wider column; nothing is reported at rest; a declined report is not repeated; read-only | `NoteSlotIntegrationTests.follows`, `.declined` |
+| S-4 in, within, to the next cell and out by real drags; a cell with text and a content not declared `fillsSlots` change nothing | `NoteSlotIntegrationTests.dropInAndOut` |
+| S-5, S-6, TS-8 pixels while the table is edited | `NoteSlotIntegrationTests.dropSlot`, `.carries`, `.visibleWhileEdited` |
+| TS-1..TS-8 | `NoteTableHeldTests` |
+| Mutants: 15 tried, 14 rejected at once; the survivor (a slot that does not accept) is now rejected by `SlotPlacementTests.landing` by its assertion (not run again as a mutant) | |
+| Earlier behavior | `swift test` (macOS): 327 + 29 + 7 tests, one failure (`NoteExtensionPointTests`, passes alone, 3 of 3) |
+| Table pan, 2,000 tables, two runs each, p95 at 16 admissions | before 10.6 and 11.6 ms, after 11.7 and 11.9 ms; medians 0.35–0.38 and 0.40 ms |
+
+Not verified: real fingers on an iPad.

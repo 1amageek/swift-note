@@ -39,6 +39,14 @@ final class ContentIndex<ID: Hashable & Sendable> {
     /// Contents drawn behind the connectors (Stage 2b Z-1).
     private var behindConnectors: [Bool] = []
 
+    /// The names contents are held under, by position (Stage 3k S-2).
+    private(set) var heldNames: [Int: String] = [:]
+    var hasHeldContents: Bool { !heldNames.isEmpty }
+    /// Whether a child of the content at `position` is held under `name`.
+    func holds(_ position: Int, name: String) -> Bool {
+        !children.isEmpty && children[position].contains { heldNames[$0] == name }
+    }
+
     func rotation(_ position: Int) -> CGFloat { rotations.isEmpty ? 0 : rotations[position] }
     func parent(_ position: Int) -> Int? { parents.isEmpty ? nil : parents[position] }
     func isEffectivelyLocked(_ position: Int) -> Bool { effectivelyLocked.isEmpty ? false : effectivelyLocked[position] }
@@ -132,6 +140,7 @@ final class ContentIndex<ID: Hashable & Sendable> {
         parents = hasHierarchy ? nextParents : []
         children = hasHierarchy ? nextChildren : []
         containers = builder.containers ?? []
+        heldNames = builder.heldNames
         behindConnectors = builder.behindConnectors?.contains(true) == true ? builder.behindConnectors ?? [] : []
 
         // L-1, L-2.
@@ -264,6 +273,8 @@ struct ContentIndexBuilder<ID: Hashable & Sendable> {
     var locked: [Bool]?
     var containers: [Bool]?
     var behindConnectors: [Bool]?
+    /// The names contents are held under, by position (Stage 3k); few contents have one.
+    var heldNames: [Int: String] = [:]
 
     /// Adds one element, or reports it (I-6). Returns whether it was added.
     @discardableResult

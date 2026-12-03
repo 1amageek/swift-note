@@ -16,6 +16,10 @@ public enum NoteEdit<ID: Hashable & Sendable>: Sendable, Hashable {
     /// A content asked for a size through `noteFitContent` (for example a text box that
     /// follows its text). `after` keeps the origin of `before`.
     case autoResize(NoteFrameChange<ID>)
+    /// Contents held in slots need these frames (Stage 3k S-2), because their slots or
+    /// their parents moved or changed size. Apply every `after` to accept; it is not an
+    /// operation of the user, so not one to undo.
+    case fitSlots([NoteFrameChange<ID>])
     /// The user asked to delete these contents (in data order) with the Delete key.
     /// Remove them to accept, possibly after a confirmation; do nothing to decline.
     case delete([ID])
@@ -33,6 +37,7 @@ public enum NoteEdit<ID: Hashable & Sendable>: Sendable, Hashable {
         case .arrange(let changes, _): changes
         case .resize(let change): [change]
         case .autoResize(let change): [change]
+        case .fitSlots(let changes): changes
         case .delete, .connect, .reroute: []
         }
     }

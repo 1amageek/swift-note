@@ -29,6 +29,8 @@ where Data.Element: Identifiable, Data.Element.ID: Sendable {
     var isContainer: ((Data.Element) -> Bool)?
     var isBehindConnectors: ((Data.Element) -> Bool)?
     var isLoading: ((Data.Element) -> Bool)?
+    var heldAs: ((Data.Element) -> String?)?
+    var fillsSlots: (Data.Element) -> Bool = { _ in false }
 
     public init(
         _ data: Data,
@@ -124,6 +126,23 @@ where Data.Element: Identifiable, Data.Element.ID: Sendable {
     public func container(_ isContainer: @escaping (Data.Element) -> Bool) -> NoteContents {
         var copy = self
         copy.isContainer = isContainer
+        return copy
+    }
+
+    /// The name a content's parent holds it under (Stage 3k S-2): the content is placed in
+    /// the parent's slot that holds that name. Read for every element when the app's data
+    /// changes, so it should only read the element.
+    public func heldAs(_ name: @escaping (Data.Element) -> String?) -> NoteContents {
+        var copy = self
+        copy.heldAs = name
+        return copy
+    }
+
+    /// Contents the user may drop into another content's slot (Stage 3k S-4). None is by
+    /// default.
+    public func fillsSlots(_ condition: @escaping (Data.Element) -> Bool) -> NoteContents {
+        var copy = self
+        copy.fillsSlots = condition
         return copy
     }
 

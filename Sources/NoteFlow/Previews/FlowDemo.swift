@@ -77,6 +77,8 @@ final class FlowDemoGraph {
             lastEvent = "Arranged \(changes.count) node\(changes.count == 1 ? "" : "s")"
         case .resize(let change), .autoResize(let change):
             setGeometry(frames: [change.id: change.after], joints: [:], actionName: "Resize")
+        case .fitSlots:
+            break // The demo's nodes hold nothing.
         case .reroute(let change):
             setGeometry(frames: [:], joints: [change.id: change.after], actionName: "Edit Joints")
             lastEvent = "Edited joints"

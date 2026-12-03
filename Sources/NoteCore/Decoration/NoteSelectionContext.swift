@@ -65,6 +65,8 @@ public struct NoteSelectionContext<ID: Hashable & Sendable>: Sendable {
     public let joints: [CGPoint]
     /// Insert handles at the middle of that connector's segments.
     public let jointInserts: [CGPoint]
+    /// The slot a drag would end in (Stage 3k S-5).
+    public let dropSlot: CGRect?
 
     /// Union of the highlighted contents as drawn (rotated), if any.
     public var bounds: CGRect? {
@@ -76,8 +78,9 @@ public struct NoteSelectionContext<ID: Hashable & Sendable>: Sendable {
     public init(
         phase: Phase, items: [Item], handles: [CGPoint], handleSize: CGFloat, rectangle: CGRect?, zoom: CGFloat,
         connectors: [Connector] = [], ports: [CGPoint] = [], draft: Draft? = nil,
-        joints: [CGPoint] = [], jointInserts: [CGPoint] = []
+        joints: [CGPoint] = [], jointInserts: [CGPoint] = [], dropSlot: CGRect? = nil
     ) {
+        self.dropSlot = dropSlot
         self.joints = joints
         self.jointInserts = jointInserts
         self.phase = phase

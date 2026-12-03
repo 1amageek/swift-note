@@ -17,6 +17,8 @@ struct ChunkContext<ID: Hashable & Sendable> {
     let reportFit: @MainActor @Sendable (ID, CGSize) -> Void
     /// Receives port declarations of contents through `noteContentPorts`.
     let declarePorts: @MainActor @Sendable (ID, [NotePort], CGSize) -> Void
+    /// Receives slot declarations of contents through `noteContentSlots`.
+    let declareSlots: @MainActor @Sendable (ID, [NoteSlot], CGSize) -> Void
     /// Identity of the note the fit actions report to.
     let fitOwner: ObjectIdentifier
     let selection: SelectionMirror<ID>
@@ -61,6 +63,14 @@ where Data.Element: Identifiable, Data.Element.ID: Sendable {
         NotePortsAction(owner: owner, id: id) { ports, size in declare(id, ports, size) }
     }
 
+    static func slotsAction(
+        owner: ObjectIdentifier,
+        id: ID,
+        declare: @escaping @MainActor @Sendable (ID, [NoteSlot], CGSize) -> Void
+    ) -> NoteSlotsAction {
+        NoteSlotsAction(owner: owner, id: id) { slots, size in declare(id, slots, size) }
+    }
+
     var body: some View {
         let data = declaration.data
         ZStack(alignment: .topLeading) {
@@ -72,6 +82,7 @@ where Data.Element: Identifiable, Data.Element.ID: Sendable {
                 )
                     .environment(\.noteFitContent, Self.fitAction(owner: context.fitOwner, id: entry.id, reportFit: context.reportFit))
                     .environment(\.noteContentPorts, Self.portsAction(owner: context.fitOwner, id: entry.id, declare: context.declarePorts))
+                    .environment(\.noteContentSlots, Self.slotsAction(owner: context.fitOwner, id: entry.id, declare: context.declareSlots))
                     .environment(\.noteLiveHost, LiveHost(id: AnyHashable(entry.id), size: entry.frame.size, phase: .rasterize, coordinator: context.live))
                     .frame(width: entry.frame.width, height: entry.frame.height)
                     .rotationEffect(.radians(entry.rotation))

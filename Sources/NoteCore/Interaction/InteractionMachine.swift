@@ -443,11 +443,17 @@ struct InteractionMachine<ID: Hashable & Sendable> {
         }
     }
 
+    /// Where a moved root lands: its new parent, and the slot of it when it lands in one.
+    struct DropTarget {
+        var parent: ID?
+        var slot: String?
+    }
+
     /// Pointer released: commits the interaction.
     ///
-    /// - Parameter dropTarget: the container a moved root lands in at its frame after the
-    ///   move, or nil for the top level (G-3); without it no parent changes.
-    mutating func release(selection: Set<ID>, isPresent: (ID) -> Bool, dropTarget: ((ID, CGRect) -> ID?)? = nil) -> [Effect] {
+    /// - Parameter dropTarget: where a moved root lands at its frame after the move (G-3,
+    ///   Stage 3k S-4); without it no parent changes.
+    mutating func release(selection: Set<ID>, isPresent: (ID) -> Bool, dropTarget: ((ID, CGRect) -> DropTarget)? = nil) -> [Effect] {
         // CN-3: a pointer release does not end the app's draft.
         if isAppConnection { return [] }
         defer { mode = .idle }
@@ -474,7 +480,9 @@ struct InteractionMachine<ID: Hashable & Sendable> {
                     guard let frame = after[root] else { continue }
                     let target = dropTarget(root, frame)
                     let before = drag.hierarchy.parents[root]
-                    if target != before { parents.append(NoteParentChange(id: root, before: before, after: target)) }
+                    if target.parent != before || target.slot != nil {
+                        parents.append(NoteParentChange(id: root, before: before, after: target.parent, slot: target.slot))
+                    }
                 }
             }
             return [.edit(.move(changes, routes: routes, parents: parents)), .event(.ended(kind, committed: true))]

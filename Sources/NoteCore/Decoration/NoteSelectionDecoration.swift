@@ -40,6 +40,9 @@ public enum NoteSelectionDecoration {
             }
             context.stroke(outlines, with: shading, lineWidth: lineWidth)
         }
+        if let slot = selection.dropSlot {
+            context.stroke(Path(slot.insetBy(dx: 1, dy: 1)), with: shading, lineWidth: lineWidth)
+        }
         if !selection.ports.isEmpty {
             var dots = Path()
             for point in selection.ports {
