@@ -115,7 +115,7 @@ struct NoteSurface<ID: Hashable & Sendable>: View {
 
         // Contents being dragged or resized are drawn by the interaction layer only; the
         // edited content and contents the overlay shows are drawn by their live views only.
-        var interaction = Self.interactionLayout(machine.mode, excluding: live.overlayOwned)
+        var interaction = Self.interactionLayout(machine.mode, index: index, excluding: live.overlayOwned)
         if let layout = interaction, index.hasRotation {
             // The layer holds the rotated contents (Stage 3b RT-2).
             let bounds = layout.entries.reduce(CGRect.null) { $0.union(RotatedFrame($1.frame, angle: angle($1.id)).bounds) }
@@ -516,22 +516,24 @@ struct NoteSurface<ID: Hashable & Sendable>: View {
     /// Frames the interaction layer lays its contents out at, and the translation the
     /// renderer applies. A drag keeps its start frames, so a drag frame changes only
     /// the translation and no SwiftUI view; a resize lays out its content at the
-    /// override size.
+    /// override size, with its descendants above it at their frames.
     private struct InteractionLayout {
         let entries: [(id: ID, frame: CGRect)]
         let bounds: CGRect
         let translation: CGSize
     }
 
-    private static func interactionLayout(_ mode: InteractionMachine<ID>.Mode, excluding excluded: Set<ID>) -> InteractionLayout? {
-        guard let layout = interactionLayout(mode) else { return nil }
+    private static func interactionLayout(
+        _ mode: InteractionMachine<ID>.Mode, index: ContentIndex<ID>, excluding excluded: Set<ID>
+    ) -> InteractionLayout? {
+        guard let layout = interactionLayout(mode, index: index) else { return nil }
         guard !excluded.isEmpty else { return layout }
         let entries = layout.entries.filter { !excluded.contains($0.id) }
         guard !entries.isEmpty else { return nil }
         return InteractionLayout(entries: entries, bounds: layout.bounds, translation: layout.translation)
     }
 
-    private static func interactionLayout(_ mode: InteractionMachine<ID>.Mode) -> InteractionLayout? {
+    private static func interactionLayout(_ mode: InteractionMachine<ID>.Mode, index: ContentIndex<ID>) -> InteractionLayout? {
         switch mode {
         case .idle, .rectangle, .connect, .joint:
             return nil
@@ -539,7 +541,9 @@ struct NoteSurface<ID: Hashable & Sendable>: View {
             let bounds = drag.start.reduce(CGRect.null) { $0.union($1.frame) }
             return InteractionLayout(entries: drag.start, bounds: bounds, translation: drag.translation)
         case .resize(let resize):
-            return InteractionLayout(entries: [(resize.id, resize.frame)], bounds: resize.frame, translation: .zero)
+            let entries = NoteHierarchy.resizeSet(resize.id, frame: resize.frame, index: index)
+            let bounds = entries.reduce(CGRect.null) { $0.union($1.frame) }
+            return InteractionLayout(entries: entries, bounds: bounds, translation: .zero)
         }
     }
 

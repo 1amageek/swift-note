@@ -228,7 +228,8 @@ Viewport input (scroll, magnify) is independent and does not change this state.
 Moving contents are drawn as one separate drag-layer symbol laid out at their
 start frames and translated by the renderer, so a drag frame does not change
 any chunk or re-run any content body. A resized content is drawn as its own
-symbol at the override size; only its body is re-laid out per frame. Selection
+symbol at the override size, its descendants above it at their frames; only its
+body is re-laid out per frame. Selection
 outlines, resize handles and the rectangle are drawn by the renderer from the
 snapshot.
 
@@ -379,7 +380,9 @@ R-EDIT-5.
   and win hit testing. Bring-to-front and send-to-back are reorderings of the
   app's data; NoteCore needs no operation for them.
 - Contents being dragged or resized are drawn above all others until the
-  operation ends, then return to their data-order position.
+  operation ends, then return to their data-order position. A resized container's
+  descendants are drawn with it, above it in data order, so a container never covers
+  its members while it is resized (as a dragged container moves with them).
 
 ## Delete
 

@@ -16,6 +16,14 @@ enum NoteHierarchy {
         return moving.sorted().map { (index.ids[$0], index.frames[$0]) }
     }
 
+    /// What the interaction layer draws during a resize: the resized content at its
+    /// resized frame, then its descendants at their frames, in data order, so a resized
+    /// container stays behind its members (Z-order).
+    static func resizeSet<ID>(_ id: ID, frame: CGRect, index: ContentIndex<ID>) -> [(id: ID, frame: CGRect)] {
+        guard let position = index.positionByID[id] else { return [(id, frame)] }
+        return [(id, frame)] + index.descendants(of: position).map { (index.ids[$0], index.frames[$0]) }
+    }
+
     /// The roots (moved contents whose parent is not moved) and parents at the press.
     static func hierarchy<ID>(_ start: [(id: ID, frame: CGRect)], index: ContentIndex<ID>) -> InteractionMachine<ID>.Hierarchy {
         let moving = Set(start.map(\.id))

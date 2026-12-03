@@ -69,6 +69,23 @@ struct NoteHierarchyTests {
         #expect(NoteHierarchy.moveSet(["g", "h", "c"], index: index).map(\.id) == ["c"], "only what is not pinned moves")
     }
 
+    @Test("A resized container is drawn below its members: the resize layer holds it, then its descendants in data order")
+    func resizeKeepsMembersAbove() {
+        let index = Self.index([
+            Item(id: "x", frame: Self.rect(400, 0)),
+            Item(id: "g", frame: Self.rect(0, 0, 200, 200), isGroup: true),
+            Item(id: "a", frame: Self.rect(10, 10), parent: "g"),
+            Item(id: "inner", frame: Self.rect(40, 40, 100, 100), parent: "g", isGroup: true),
+            Item(id: "b", frame: Self.rect(50, 50), parent: "inner"),
+        ])
+        let resized = Self.rect(0, 0, 260, 240)
+        let set = NoteHierarchy.resizeSet("g", frame: resized, index: index)
+        #expect(set.map(\.id) == ["g", "a", "inner", "b"])
+        #expect(set[0].frame == resized, "the container at its resized frame")
+        #expect(set[1].frame == Self.rect(10, 10) && set[3].frame == Self.rect(50, 50), "members at their frames")
+        #expect(NoteHierarchy.resizeSet("a", frame: Self.rect(10, 10, 30, 30), index: index).map(\.id) == ["a"], "a leaf alone")
+    }
+
     @Test("A press hits a member before its container, whatever the order (G-5)")
     func childBeforeContainer() {
         let index = Self.index([
