@@ -30,7 +30,7 @@ content, connectors between contents, Apple Pencil ink, and tables — drawn thr
 ```swift
 // Package.swift
 dependencies: [
-    .package(url: "https://github.com/1amageek/swift-note.git", from: "0.3.0"),
+    .package(url: "https://github.com/1amageek/swift-note.git", from: "0.4.0"),
 ],
 targets: [
     .target(name: "App", dependencies: [.product(name: "SwiftNote", package: "swift-note")]),
@@ -67,7 +67,7 @@ struct BoardView: View {
 
     private func apply(_ edit: NoteEdit<String>) {
         switch edit {
-        case .move(let changes, _, _), .arrange(let changes, _):
+        case .move(let changes, _, _), .arrange(let changes, _), .fitSlots(let changes):
             for change in changes { cards.firstIndex { $0.id == change.id }.map { cards[$0].frame = change.after } }
         case .resize(let change), .autoResize(let change):
             cards.firstIndex { $0.id == change.id }.map { cards[$0].frame = change.after }
@@ -84,7 +84,7 @@ struct BoardView: View {
 
 A collection declares per-content behavior: `.editable`, `.resizeRule`,
 `.connectable(start:target:)`, `.rotation(\.angle)`, `.parent(\.parentID)` and
-`.container`, `.behindConnectors`, `.locked`, `.live`, `.loading`, `.takesPencil`. Several `NoteContents`
+`.container`, `.behindConnectors`, `.locked`, `.live`, `.loading`, `.takesPencil`, `.heldAs` and `.fillsSlots`. Several `NoteContents`
 collections of different types can sit in one note, in drawing order.
 
 ### Connector styles
@@ -213,6 +213,23 @@ table's geometry changes, so they may depend only on its size):
 NoteTable(content: $table)
     .environment(\.noteContentPorts, declarePorts?.appending { size in handles(in: size) })
 ```
+
+A cell can hold another content of the note instead of text. The content stays a content
+like any other; the cell decides where it is:
+
+```swift
+table.hold("photo", at: NoteTableCell(row: 1, column: 0), aspectRatio: 16 / 9)
+
+NoteContents(items, frame: \.frame) { item in ... }
+    .parent(\.parentID)                                  // the table
+    .heldAs { $0.parentID == nil ? nil : $0.name }       // the name its cell holds
+    .fillsSlots { $0.isPhoto }                           // may be dropped into a cell
+```
+
+`NoteEdit.fitSlots` gives the frames held contents need, and `NoteParentChange.slot` the cell
+(`NoteTable.cell(ofSlot:)`) a content was dropped into, with `NoteTable(acceptsContents: true)`.
+`NoteTableStyle.heldContentPadding` is the space around them, and any content view can offer
+such places with `@Environment(\.noteContentSlots)`.
 
 ### Viewport
 
