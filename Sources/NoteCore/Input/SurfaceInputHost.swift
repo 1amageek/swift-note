@@ -38,11 +38,8 @@ struct SurfaceInputHost<Content: View>: NSViewRepresentable {
     let viewportGestureChanged: @MainActor (Bool) -> Void
     let content: Content
 
-    @MainActor
     final class Coordinator {
         var installer: InputExtensionInstaller?
-        var pendingContent: Content?
-        var isRootViewUpdateScheduled = false
     }
 
     func makeCoordinator() -> Coordinator { Coordinator() }
@@ -69,21 +66,7 @@ struct SurfaceInputHost<Content: View>: NSViewRepresentable {
         nsView.onDelete = onDelete
         nsView.onPress = onPress
         nsView.onEscape = onEscape
-        // Deferring `rootView` replacement avoids re-entering AppKit's display cycle
-        // (`_postWindowNeedsUpdateConstraints` inside `NSDisplayCycleFlush`).
-        let coordinator = context.coordinator
-        coordinator.pendingContent = content
-        if !coordinator.isRootViewUpdateScheduled {
-            coordinator.isRootViewUpdateScheduled = true
-            DispatchQueue.main.async { [weak nsView, weak coordinator] in
-                guard let coordinator else { return }
-                coordinator.isRootViewUpdateScheduled = false
-                if let nsView, let latest = coordinator.pendingContent {
-                    coordinator.pendingContent = nil
-                    nsView.rootView = latest
-                }
-            }
-        }
+        nsView.rootView = content
         nsView.setEditing(isEditing)
         context.coordinator.installer?.update(inputExtensions)
     }
@@ -126,11 +109,8 @@ struct SurfaceInputHost<Content: View>: UIViewRepresentable {
     let viewportGestureChanged: @MainActor (Bool) -> Void
     let content: Content
 
-    @MainActor
     final class Coordinator {
         var installer: InputExtensionInstaller?
-        var pendingContent: Content?
-        var isRootViewUpdateScheduled = false
     }
 
     func makeCoordinator() -> Coordinator { Coordinator() }
