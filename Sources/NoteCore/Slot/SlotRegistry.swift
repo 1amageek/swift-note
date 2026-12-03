@@ -31,6 +31,13 @@ final class SlotRegistry<ID: Hashable & Sendable> {
         }
     }
 
+    /// Whether a content's declared slots are those of its frame: they were declared at that
+    /// size. After the app changed the size, until the view declares again, they are not.
+    func isCurrent(_ id: ID, frame: CGRect, tolerance: CGFloat) -> Bool {
+        guard let declaration = declarations[id] else { return false }
+        return abs(declaration.size.width - frame.width) < tolerance && abs(declaration.size.height - frame.height) < tolerance
+    }
+
     /// A content's slots in world space when it is at `frame`.
     func slots(of id: ID, frame: CGRect) -> [NoteSlot] {
         guard let declaration = declarations[id] else { return [] }

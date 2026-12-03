@@ -6,12 +6,13 @@ import CoreGraphics
 enum SlotPlacement {
 
     /// S-2: the frame each held content needs, in data order, at the app's frames.
-    static func frames<ID>(index: ContentIndex<ID>, slots: SlotRegistry<ID>) -> [(id: ID, parent: ID, frame: CGRect, needed: CGRect)] {
+    static func frames<ID>(index: ContentIndex<ID>, slots: SlotRegistry<ID>, tolerance: CGFloat = 1) -> [(id: ID, parent: ID, frame: CGRect, needed: CGRect)] {
         guard !slots.isEmpty, index.hasHeldContents else { return [] }
         var byParent: [Int: [String: CGRect]] = [:]
         var result: [(id: ID, parent: ID, frame: CGRect, needed: CGRect)] = []
         for (position, name) in index.heldNames.sorted(by: { $0.key < $1.key }) {
-            guard let parent = index.parent(position), !RotatedFrame(index.frames[parent], angle: index.rotation(parent)).isRotated else { continue }
+            guard let parent = index.parent(position), !RotatedFrame(index.frames[parent], angle: index.rotation(parent)).isRotated,
+                  slots.isCurrent(index.ids[parent], frame: index.frames[parent], tolerance: tolerance) else { continue }
             let held = byParent[parent] ?? Dictionary(
                 slots.slots(of: index.ids[parent], frame: index.frames[parent]).compactMap { slot in slot.holds.map { ($0, slot.frame) } },
                 uniquingKeysWith: { first, _ in first }

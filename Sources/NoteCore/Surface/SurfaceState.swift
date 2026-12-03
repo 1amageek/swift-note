@@ -112,7 +112,28 @@ final class SurfaceState<ID: Hashable & Sendable> {
     @ObservationIgnored private var lastSlotFit: [ID: (from: CGRect, to: CGRect)] = [:]
 
     func declareSlots(_ id: ID, slots list: [NoteSlot], size: CGSize) {
-        if slots.declare(id, slots: list, size: size) { fitSlots() }
+        if slots.declare(id, slots: list, size: size) { scheduleSlotFit() }
+    }
+
+    /// A comparison of held contents is due.
+    @ObservationIgnored private var isSlotFitScheduled = false
+
+    /// S-3: compares held contents once after the current update, whatever asked for it: the
+    /// note's body (which runs for every change of the app's data) and slot declarations. A
+    /// change handler would not do: SwiftUI drops one that fires twice in a frame, and with it
+    /// the comparison that puts a content right.
+    func scheduleSlotFit() {
+        guard !isSlotFitScheduled else { return }
+        isSlotFitScheduled = true
+        // The next turn of the run loop, in every mode: also while a drag or a menu tracks
+        // events, when a task on the main actor may wait until it ends.
+        RunLoop.main.perform(inModes: [.common]) { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.isSlotFitScheduled = false
+                self.fitSlots()
+            }
+        }
     }
 
     /// S-2, S-3: reports the frames held contents need and do not have. Called outside view

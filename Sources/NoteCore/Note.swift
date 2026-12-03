@@ -86,6 +86,7 @@ public struct Note<ID: Hashable & Sendable, Contents: NoteContent>: View where C
         state.dragRegions.prune { [index] id in index.positionByID[id] != nil }
         state.slots.prune { [index] id in index.positionByID[id] != nil }
         state.neededSlotFrames = { [index, slots = state.slots] in SlotPlacement.frames(index: index, slots: slots) }
+        if index.hasHeldContents { state.scheduleSlotFit() }
         state.viewportBinding = viewport
         state.isReadOnly = configuration.isReadOnly
         state.allowsPan = configuration.allowsPan
@@ -175,7 +176,6 @@ public struct Note<ID: Hashable & Sendable, Contents: NoteContent>: View where C
                 joints: { id in connectorIndex.positionByID[id].map { connectorIndex.records[$0].connection.joints } },
                 hierarchy: NoteHierarchy.probe(index)
             )
-            state.fitSlots()
         }
         .onChange(of: index.issueRevision, initial: true) {
             let issues = index.issues

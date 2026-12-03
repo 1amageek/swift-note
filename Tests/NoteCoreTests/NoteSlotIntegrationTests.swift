@@ -154,6 +154,40 @@ extension WindowHostedTests {
             #expect(board.frame("pic")?.size == CGSize(width: 200, height: 100))
         }
 
+        @Test("When the app changes the table and its frame together, no content is ever sent to a place of the old layout, and all end in their cells (S-2, S-3)", .timeLimit(.minutes(1)))
+        func changedTogether() {
+            let board = Board(held: true)
+            board.items.append(Item(id: "second", frame: CGRect(x: 500, y: 200, width: 60, height: 60), parent: nil))
+            let window = Self.makeWindow(board)
+            defer { window.close() }
+            WindowHostedTests.waitUntil(in: window) { board.frame("pic") == Self.cellFrame }
+            for round in 0..<6 {
+                let before = board.edits.count
+                // The second content goes in (or out): the table, its frame and the frames of
+                // what it holds change in one step, as an app does that knows the geometry.
+                if round.isMultiple(of: 2) {
+                    board.table.hold("second", at: NoteTableCell(row: 2, column: 0), aspectRatio: 0.5)
+                    board.items[2].parent = "table"
+                } else {
+                    board.table.release("second")
+                    board.items[2].parent = nil
+                }
+                let geometry = board.table.geometry(font: .system(size: 13), style: NoteTableStyle(background: .white))
+                board.items[0].frame.size = geometry.size
+                func place(_ index: Int) {
+                    guard let cell = board.table.cell(holding: board.items[index].id) else { return }
+                    board.items[index].frame = geometry.contentRect(cell).offsetBy(dx: 20, dy: 20)
+                }
+                place(1)
+                place(2)
+                let wanted = board.items.map(\.frame)
+                Base.settle(window)
+                WindowHostedTests.waitUntil(timeout: 0.3, in: window) { false }
+                #expect(board.items.map(\.frame) == wanted, "round \(round)")
+                #expect(board.edits.count == before, "round \(round): \(board.edits.dropFirst(before))")
+            }
+        }
+
         @Test("An app that declines is asked once; a read-only note asks nothing (S-3, RO-1)", .timeLimit(.minutes(1)))
         func declined() {
             let board = Board(held: true)

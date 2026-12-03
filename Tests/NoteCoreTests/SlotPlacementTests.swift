@@ -69,9 +69,12 @@ struct SlotPlacementTests {
         let slots = [NoteSlot(name: "s", frame: CGRect(x: 10, y: 10, width: 20, height: 20), holds: "kid")]
         let kid = Item(id: "kid", frame: CGRect(x: 500, y: 500, width: 10, height: 10), parent: "host")
         let other = Item(id: "other", frame: CGRect(x: 600, y: 500, width: 10, height: 10), parent: "host")
-        let (index, registry) = make([host, kid, other, free], slots: slots)
+        // Slots declared at another size than the frame are not its places.
+        let (staleIndex, stale) = make([host, kid], slots: slots)
+        #expect(SlotPlacement.frames(index: staleIndex, slots: stale).isEmpty)
+        let (index, registry) = make([host, kid, other, free], slots: slots, size: CGSize(width: 200, height: 200))
         let needed = SlotPlacement.frames(index: index, slots: registry)
-        #expect(needed.map(\.id) == ["kid"] && needed.first?.needed == CGRect(x: 20, y: 20, width: 40, height: 40))
+        #expect(needed.map(\.id) == ["kid"] && needed.first?.needed == CGRect(x: 10, y: 10, width: 20, height: 20))
         registry.prune { _ in false }
         #expect(SlotPlacement.frames(index: index, slots: registry).isEmpty)
     }

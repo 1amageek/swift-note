@@ -1965,9 +1965,12 @@ NoteTable.slot(row:column:), NoteTable.cell(ofSlot:)
   content is declared `heldAs`. Its frame is that slot's rectangle in the parent's frame.
   When the app's frame differs (tolerance as F-2), the note reports every differing frame
   of the pass in one `fitSlots`. It is not an operation of the user. A rotated parent holds
-  nothing.
-- S-3 Frames are compared after a slot declaration and after the app's data changed, both
-  outside a view update. A report is repeated only after the app's frame or the slot's
+  nothing. While the parent's frame has another size than its slots were declared at (the
+  app changed it and its view has not declared again), nothing is compared: the slots of
+  another size are not places of this frame.
+- S-3 Frames are compared once after every change of the app's data and every slot
+  declaration, after the view update they happen in; no such change is missed, also when
+  several happen in one frame. A report is repeated only after the app's frame or the slot's
   frame changed, so an app that declines is not asked again. A content that is, or whose
   parent is, in an active drag or resize is compared after it ends. A read-only note
   reports none (RO-1).
@@ -2022,11 +2025,12 @@ states; only the drop target of a release carries a slot.
 |---|---|
 | S-1 scaling, S-2 needed frames, S-4 accepting, occupied, taken, locked and rotated | `SlotPlacementTests` |
 | S-2, S-3 a held content follows a growing row, a moved table and a wider column; nothing is reported at rest; a declined report is not repeated; read-only | `NoteSlotIntegrationTests.follows`, `.declined` |
+| S-2, S-3 the app changes a table, its frame and its contents' frames together, six times: no report, every content in its cell (0.4.0 sent contents to places of the old layout and could leave them there) | `NoteSlotIntegrationTests.changedTogether`, `SlotPlacementTests.frames` |
 | S-4 in, within, to the next cell and out by real drags; a cell with text and a content not declared `fillsSlots` change nothing | `NoteSlotIntegrationTests.dropInAndOut` |
 | S-5, S-6, TS-8 pixels while the table is edited | `NoteSlotIntegrationTests.dropSlot`, `.carries`, `.visibleWhileEdited` |
 | TS-1..TS-8 | `NoteTableHeldTests` |
 | Mutants: 15 tried, 14 rejected at once; the survivor (a slot that does not accept) is now rejected by `SlotPlacementTests.landing` by its assertion (not run again as a mutant). They ran before the padding and corner radius were added | |
-| Earlier behavior, after the padding and corner radius of held contents were added | `swift test` (macOS): 327 + 29 + 7 tests pass; iPad simulator: 201 + 32 + 7 tests pass |
+| Earlier behavior, after the padding and corner radius of held contents were added | `swift test` (macOS): 328 + 29 + 7 tests pass; iPad simulator: 201 + 32 + 7 tests pass, both with `changedTogether`'s fix |
 | Table pan, 2,000 tables, two runs each, p95 at 16 admissions | before 10.6 and 11.6 ms, after 11.7 and 11.9 ms; medians 0.35–0.38 and 0.40 ms |
 
 Not verified: real fingers on an iPad; `heldContentCornerRadius` by pixels.
