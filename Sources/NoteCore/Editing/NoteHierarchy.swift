@@ -49,12 +49,12 @@ enum NoteHierarchy {
             index.isContainer(position) && !index.isPinned(position) && !moving.contains(index.ids[position])
                 && index.placement(position).contains(center)
         }
-        guard let rootPosition = index.positionByID[root] else { return candidates.last.map { index.ids[$0] } }
+        guard let rootPosition = index.positionByID[root] else { return index.drawingOrder(candidates).last.map { index.ids[$0] } }
         let descendants = Set(index.descendants(of: rootPosition))
         let allowed = candidates.filter { !descendants.contains($0) }
         // The innermost container wins: one that is no ancestor of another candidate.
         let ancestorsOfAllowed = Set(allowed.flatMap(index.ancestors(of:)))
-        return allowed.last { !ancestorsOfAllowed.contains($0) }.map { index.ids[$0] }
+        return index.drawingOrder(allowed).last { !ancestorsOfAllowed.contains($0) }.map { index.ids[$0] }
     }
 
     /// What an app change during a drag is checked against (G-2).

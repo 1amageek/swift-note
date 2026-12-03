@@ -72,21 +72,38 @@ struct RenderSnapshot: Sendable {
         }
     }
 
+    /// Connectors drawn together.
+    struct Connectors: Sendable {
+        var strokes: [ConnectorStroke] = []
+        var fills: [ConnectorFill] = []
+        var labels: [ConnectorLabel] = []
+    }
+
     let viewport: Viewport
     /// World layers under the connectors and contents (N-LAYER-1).
     var layersBelow: [NoteLayerDrawing] = []
     /// World layers over the contents, under the decoration.
     var layersAbove: [NoteLayerDrawing] = []
-    /// Connectors drawn below the contents (C-2): only those near the visible region.
+    /// Connectors drawn below the contents, above those behind them (C-2, Stage 2b Z-1):
+    /// only those near the visible region.
     let connectorStrokes: [ConnectorStroke]
     let connectorFills: [ConnectorFill]
     let connectorLabels: [ConnectorLabel]
+    /// Connectors drawn between `interactionBehind` and `interaction` (Z-3).
+    var lifted = Connectors()
+    /// Visible chunks behind the connectors, in back-to-front (data) order.
+    var chunksBehind: [Layer] = []
     /// Visible chunks in back-to-front (data) order.
     let chunks: [Layer]
+    /// Contents being dragged or resized that are declared behind the connectors, drawn
+    /// above the chunks and below the lifted connectors.
+    var interactionBehind: Layer?
     /// Contents being dragged or resized, drawn above the chunks.
     let interaction: Layer?
-    /// World-space frames referenced by `chunks` and `interaction`.
+    /// World-space frames referenced by the chunks and the interaction layers.
     let layerFrames: [RotatedFrame]
+    /// World-space frames of visible contents behind the connectors not admitted yet.
+    var placeholdersBehind: [RotatedFrame] = []
     /// World-space frames of visible contents that are not admitted yet.
     let placeholders: [RotatedFrame]
     let placeholderColor: Color

@@ -32,6 +32,28 @@ struct ChunkPlanTests {
         #expect(before.chunks[1] != after.chunks[1])
     }
 
+    @Test("Contents behind the connectors have chunks of their own, first, each kind in data order (Z-1)", .timeLimit(.minutes(1)))
+    func behindConnectors() {
+        let behind: Set<Int> = [2, 7, 9]
+        let plan = ChunkPlan(
+            positions: [7, 1, 3, 2, 9], frames: Self.frames, sourceIndices: nil, dataOffsets: nil, contentsPerChunk: 4,
+            isBehindConnectors: behind.contains
+        )
+        #expect(plan.chunks.map(\.positions) == [[2], [7], [9], [1, 3]])
+        #expect(plan.chunks.map(\.isBehindConnectors) == [true, true, true, false])
+        #expect(Set(plan.chunks.map(\.key)).count == 4, "the two chunks of offsets 0..<4 are told apart")
+        #expect(plan.chunks.allSatisfy { $0.key >= 0 }, "never an interaction tag")
+        // Declaring one content changes no other chunk's key.
+        let undeclared = ChunkPlan(positions: [1, 3, 5], frames: Self.frames, contentsPerChunk: 4)
+        #expect(plan.chunks.last?.key == undeclared.chunks.first?.key)
+        // None declared: the plan without the rule.
+        let none = ChunkPlan(
+            positions: [1, 3, 5], frames: Self.frames, sourceIndices: nil, dataOffsets: nil, contentsPerChunk: 4,
+            isBehindConnectors: { _ in false }
+        )
+        #expect(none == undeclared)
+    }
+
     @Test("No positions produce no chunks", .timeLimit(.minutes(1)))
     func empty() {
         #expect(ChunkPlan(positions: [], frames: Self.frames, contentsPerChunk: 4).chunks.isEmpty)

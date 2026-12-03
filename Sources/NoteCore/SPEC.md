@@ -383,6 +383,21 @@ R-EDIT-5.
   operation ends, then return to their data-order position. A resized container's
   descendants are drawn with it, above it in data order, so a container never covers
   its members while it is resized (as a dragged container moves with them).
+- Z-1: A collection may declare contents behind the connectors
+  (`NoteContents.behindConnectors`; none by default). The drawing order is then: contents
+  behind the connectors, connectors, the other contents, each kind of content in data
+  order. So a connector shows over a container or an area it crosses, and an undeclared
+  content is in front of every declared one whatever the data order. With none declared
+  the order is the data order above.
+- Z-2: Hit testing follows Z-1: an undeclared content, then a connector, then a declared
+  content. G-5 applies among the contents of one kind. Connection handles and start areas
+  (Stage 3e CN-2) keep their priority.
+- Z-3: While a declared content is dragged or resized, it is drawn above all resting
+  contents as any other, then the connectors with an end among the contents the operation
+  draws, then its undeclared contents: what the operation lifts never covers its own
+  connectors. An operation on undeclared contents only lifts no connector.
+- Z-4: A content drawn by a live view (edited or live, Stage 2j) is above the connectors
+  while it is, declared or not: live views are above the Canvas.
 
 ## Delete
 
@@ -410,6 +425,9 @@ R-EDIT-5.
 | Delete transitions (Swift) | `InteractionMachineTests` (2 delete tests) |
 | Click then Delete emits one delete edit | `NoteInteractionIntegrationTests.deleteKey` (real key event) |
 | Delete while editing edits the text, not the contents | `NoteTextIntegrationTests.deleteWhileEditing` |
+| Z-1 drawing order | `ChunkPlanTests.behindConnectors`, `NoteDocumentTests.behindConnectors` (pixels) |
+| Z-2 hit order | `ContentIndexTests.behindConnectors`, `NoteConnectorIntegrationTests.connectorOverContainer` (real presses) |
+| Z-3 lifted connectors | `NoteConnectorIntegrationTests.draggedContainerKeepsConnectors` (pixels during a drag and a resize) |
 | Z-order is data order for hit testing; reordering the data changes it | `NoteInteractionIntegrationTests.zOrderIsDataOrder`, `ContentIndexTests.topmost`, `ChunkPlanTests.grouping` |
 
 A click on the surface makes the macOS host the first responder so the Delete
@@ -764,9 +782,9 @@ connection drag of R-FLOW-2 in its undirected form.
 
 ## Drawing and performance
 
-- Connectors are drawn in the Canvas pass below the contents, batched by stroke
-  style, in world space (they scale with the zoom). Endpoints follow live frames
-  during drags and resizes in the same pass.
+- Connectors are drawn in the Canvas pass below the contents (above those declared
+  behind them, Stage 2b Z-1), batched by stroke style, in world space (they scale with
+  the zoom). Endpoints follow live frames during drags and resizes in the same pass.
 - Labels are laid out in a box of at most 240 × 60 world units centered on the route
   and drawn in the rect they were measured in; the indexed bounds include that box.
 - C-2 (NF-PERF-1): per pass, work is proportional to the connectors near the visible
@@ -779,7 +797,8 @@ connection drag of R-FLOW-2 in its undirected form.
 ## Selection and hit testing
 
 - Hit priority (R-INPUT-1): resize handle > port of the selected connectable content
-  > content > connector > empty space. A connector is hit within 6 screen points of
+  > content > connector > content declared behind the connectors (Stage 2b Z-2) > empty
+  space. A connector is hit within 6 screen points of
   its path.
 - Pressing a connector selects it (additive press toggles it); it does not start a
   drag. Rectangle selection selects connectors whose path bounds lie inside the
@@ -1171,11 +1190,13 @@ Note(selection: $selection, editing: $editing, viewport: $viewport) {
   pass over plain geometry values, P4/P6), and views are built only for admitted
   contents (I-1, NF-PERF-6..12 unchanged).
 - A-3: Data order is the declaration order: the contents of the first collection, then
-  the second, and so on. Z-order, hit order and the order of edits follow it.
+  the second, and so on. Z-order and hit order (but Stage 2b Z-1, Z-2) and the order of
+  edits follow it.
 - A-4: Per-collection behavior is declared on the collection: `editable`, `resizeRule`,
   `connectable`, `live`, `takesPencil` (and in later phases rotation, lock, parent,
   container). They are evaluated only for the contents that need them (the selected one,
   the pressed one, the registered live ones), never for all N per pass.
+  `behindConnectors` (Stage 2b Z-1) is read with the geometry when the index is rebuilt.
 - A-5: Note-wide behavior stays on `Note`: connection rule, layers, input extensions,
   configuration, issue / edit / interaction / double-click / live-failure handlers,
   selection decoration and accessory.
@@ -1229,7 +1250,8 @@ note-wide.
 - G-4: Delete removes the selected contents that are not pinned and all their
   descendants, then the connectors attached to any of them (Stage 2h order).
 - G-5: A press hits a descendant before its ancestors, then the front-most content
-  (R-INPUT-1). Drawing stays in data order: the app keeps containers before their
+  (R-INPUT-1; contents declared behind the connectors come after the others, Stage 2b
+  Z-2). Drawing stays in data order: the app keeps containers before their
   members (R-EDIT-3).
 - G-6: Resizing a container does not move its members. Rotation of a container does not
   rotate its members (the app owns rotation, RT-9).

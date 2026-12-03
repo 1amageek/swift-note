@@ -115,7 +115,8 @@ struct NoteSurface<ID: Hashable & Sendable>: View {
 
         // Contents being dragged or resized are drawn by the interaction layer only; the
         // edited content and contents the overlay shows are drawn by their live views only.
-        var interaction = Self.interactionLayout(machine.mode, index: index, excluding: live.overlayOwned)
+        let operation = Self.interactionLayout(machine.mode, index: index)
+        var interaction = Self.interactionLayout(operation, excluding: live.overlayOwned)
         if let layout = interaction, index.hasRotation {
             // The layer holds the rotated contents (Stage 3b RT-2).
             let bounds = layout.entries.reduce(CGRect.null) { $0.union(RotatedFrame($1.frame, angle: angle($1.id)).bounds) }
@@ -141,44 +142,67 @@ struct NoteSurface<ID: Hashable & Sendable>: View {
         }
         let plan = ChunkPlan(
             positions: readyPositions, frames: index.bounds, sourceIndices: sourceIndices, dataOffsets: offsets,
-            contentsPerChunk: configuration.contentsPerChunk
+            contentsPerChunk: configuration.contentsPerChunk, isBehindConnectors: index.isBehindConnectors
         )
 
         var layerFrames: [RotatedFrame] = []
         var chunks: [RenderSnapshot.Layer] = []
+        var chunksBehind: [RenderSnapshot.Layer] = []
         for chunk in plan.chunks where chunk.bounds.intersects(visibleWorld) {
             let start = layerFrames.count
             for position in chunk.positions {
                 layerFrames.append(placement(position))
             }
-            chunks.append(.init(tag: chunk.key, origin: chunk.bounds.origin, frames: start..<layerFrames.count))
+            let layer = RenderSnapshot.Layer(tag: chunk.key, origin: chunk.bounds.origin, frames: start..<layerFrames.count)
+            if chunk.isBehindConnectors { chunksBehind.append(layer) } else { chunks.append(layer) }
         }
-        var interactionLayer: RenderSnapshot.Layer?
+        // Z-3: the contents behind the connectors are a layer of their own, below the
+        // connectors attached to what the operation draws.
+        func isBehind(_ id: ID) -> Bool { positionByID[id].map(index.isBehindConnectors) ?? false }
+        let interactionParts: [(tag: Int, entries: [(id: ID, frame: CGRect)])] = interaction.map { layout in
+            [(NoteRenderer.interactionBehindTag, layout.entries.filter { isBehind($0.id) }),
+             (NoteRenderer.interactionTag, layout.entries.filter { !isBehind($0.id) })].filter { !$0.1.isEmpty }
+        } ?? []
+        var interactionLayers: [Int: RenderSnapshot.Layer] = [:]
         if let interaction {
-            let start = layerFrames.count
-            for entry in interaction.entries {
-                layerFrames.append(RotatedFrame(
-                    entry.frame.offsetBy(dx: interaction.translation.width, dy: interaction.translation.height), angle: angle(entry.id)
-                ))
+            for part in interactionParts {
+                let start = layerFrames.count
+                for entry in part.entries {
+                    layerFrames.append(RotatedFrame(
+                        entry.frame.offsetBy(dx: interaction.translation.width, dy: interaction.translation.height), angle: angle(entry.id)
+                    ))
+                }
+                interactionLayers[part.tag] = .init(
+                    tag: part.tag,
+                    origin: CGPoint(
+                        x: interaction.bounds.minX + interaction.translation.width,
+                        y: interaction.bounds.minY + interaction.translation.height
+                    ),
+                    frames: start..<layerFrames.count
+                )
             }
-            interactionLayer = .init(
-                tag: NoteRenderer.interactionTag,
-                origin: CGPoint(
-                    x: interaction.bounds.minX + interaction.translation.width,
-                    y: interaction.bounds.minY + interaction.translation.height
-                ),
-                frames: start..<layerFrames.count
-            )
         }
         let readySet = residency.readySet
         var placeholders: [RotatedFrame] = []
+        var placeholdersBehind: [RotatedFrame] = []
         for position in visible where !readySet.contains(ids[position]) && !hidden.contains(ids[position]) {
-            placeholders.append(placement(position))
+            if index.isBehindConnectors(position) {
+                placeholdersBehind.append(placement(position))
+            } else {
+                placeholders.append(placement(position))
+            }
         }
 
         let jointOverrides = machine.jointOverrides
         _ = state.ports.revision
-        let connectorDrawing = connectorDrawing(visibleWorld: visibleWorld, overrides: overrides, joints: jointOverrides)
+        // An operation's contents behind the connectors would cover the connectors at rest
+        // below them, so those attached to any content of the operation (also one a live
+        // view draws) are lifted with it.
+        let liftsConnectors = interactionLayers[NoteRenderer.interactionBehindTag] != nil
+        let connectorDrawing = connectorDrawing(
+            visibleWorld: visibleWorld, overrides: overrides, joints: jointOverrides,
+            lifting: liftsConnectors ? Set(operation?.entries.map(\.id) ?? []) : []
+        )
 
         let selection = state.selection
         let selectionContext = selectionContext(
@@ -202,12 +226,16 @@ struct NoteSurface<ID: Hashable & Sendable>: View {
             viewport: viewport,
             layersBelow: layersBelow,
             layersAbove: layersAbove,
-            connectorStrokes: connectorDrawing.strokes,
-            connectorFills: connectorDrawing.fills,
-            connectorLabels: connectorDrawing.labels,
+            connectorStrokes: connectorDrawing.resting.strokes,
+            connectorFills: connectorDrawing.resting.fills,
+            connectorLabels: connectorDrawing.resting.labels,
+            lifted: connectorDrawing.lifted,
+            chunksBehind: chunksBehind,
             chunks: chunks,
-            interaction: interactionLayer,
+            interactionBehind: interactionLayers[NoteRenderer.interactionBehindTag],
+            interaction: interactionLayers[NoteRenderer.interactionTag],
             layerFrames: layerFrames,
+            placeholdersBehind: placeholdersBehind,
             placeholders: placeholders,
             placeholderColor: configuration.placeholderColor,
             placeholderCornerRadius: configuration.placeholderCornerRadius,
@@ -225,28 +253,32 @@ struct NoteSurface<ID: Hashable & Sendable>: View {
             selection: state.selectionMirror,
             live: state.live
         )
-        // The interaction layer may hold contents of several collections: one typed
+        // An interaction layer may hold contents of several collections: one typed
         // chunk per collection, stacked in data order.
-        var interactionGroups: [(source: Int, entries: [ChunkEntry<ID>])] = []
+        var interactionSymbols: [(tag: Int, groups: [(source: Int, entries: [ChunkEntry<ID>])])] = []
         if let interaction {
-            for entry in interaction.entries {
-                guard let position = positionByID[entry.id] else { continue }
-                let item = ChunkEntry(
-                    id: entry.id, dataOffset: offsets[position],
-                    frame: entry.frame.offsetBy(dx: -interaction.bounds.minX, dy: -interaction.bounds.minY),
-                    rotation: hasRotation ? rotations[position] : 0
-                )
-                if let last = interactionGroups.indices.last, interactionGroups[last].source == sourceIndices[position] {
-                    interactionGroups[last].entries.append(item)
-                } else {
-                    interactionGroups.append((sourceIndices[position], [item]))
+            for part in interactionParts {
+                var groups: [(source: Int, entries: [ChunkEntry<ID>])] = []
+                for entry in part.entries {
+                    guard let position = positionByID[entry.id] else { continue }
+                    let item = ChunkEntry(
+                        id: entry.id, dataOffset: offsets[position],
+                        frame: entry.frame.offsetBy(dx: -interaction.bounds.minX, dy: -interaction.bounds.minY),
+                        rotation: hasRotation ? rotations[position] : 0
+                    )
+                    if let last = groups.indices.last, groups[last].source == sourceIndices[position] {
+                        groups[last].entries.append(item)
+                    } else {
+                        groups.append((sourceIndices[position], [item]))
+                    }
                 }
+                interactionSymbols.append((part.tag, groups))
             }
         }
 
         // CN-5: the timeline runs only while a moving dash is drawn; it is always present
         // so the Canvas (and its symbols) keep their identity.
-        let animatesConnectors = !reduceMotion && connectorDrawing.strokes.contains { $0.isAnimated }
+        let animatesConnectors = !reduceMotion && (connectorDrawing.resting.strokes + connectorDrawing.lifted.strokes).contains { $0.isAnimated }
         let canvas = TimelineView(.animation(paused: !animatesConnectors)) { timeline in
             Canvas(
                 opaque: false,
@@ -270,15 +302,17 @@ struct NoteSurface<ID: Hashable & Sendable>: View {
                     .tag(chunk.key)
                 }
                 if let interaction {
-                    ZStack(alignment: .topLeading) {
-                        ForEach(interactionGroups.indices, id: \.self) { group in
-                            sources[interactionGroups[group].source].chunk(
-                                interactionGroups[group].entries, size: interaction.bounds.size, context: chunkContext
-                            )
+                    ForEach(interactionSymbols, id: \.tag) { symbol in
+                        ZStack(alignment: .topLeading) {
+                            ForEach(symbol.groups.indices, id: \.self) { group in
+                                sources[symbol.groups[group].source].chunk(
+                                    symbol.groups[group].entries, size: interaction.bounds.size, context: chunkContext
+                                )
+                            }
                         }
+                        .frame(width: interaction.bounds.width, height: interaction.bounds.height, alignment: .topLeading)
+                        .tag(symbol.tag)
                     }
-                    .frame(width: interaction.bounds.width, height: interaction.bounds.height, alignment: .topLeading)
-                    .tag(NoteRenderer.interactionTag)
                 }
             }
         }
@@ -288,7 +322,11 @@ struct NoteSurface<ID: Hashable & Sendable>: View {
             switch phase {
             case .active(let location) where configuration.allowsContentInteraction:
                 let world = viewport.screenToWorld(location)
-                state.selectionMirror.hover(index.topmostPosition(at: world).map { index.ids[$0] })
+                if case .content(let id) = target(at: world, viewport: viewport) {
+                    state.selectionMirror.hover(id)
+                } else {
+                    state.selectionMirror.hover(nil)
+                }
             default:
                 state.selectionMirror.hover(nil)
             }
@@ -501,8 +539,8 @@ struct NoteSurface<ID: Hashable & Sendable>: View {
 
     private func doubleClick(at screenPoint: CGPoint, viewport: Viewport) {
         let world = viewport.screenToWorld(screenPoint)
-        guard let position = index.topmostPosition(at: world) else {
-            let target: NoteTap<ID>.Target = connector(at: world, viewport: viewport).map { .connector($0) } ?? .empty
+        let target = self.target(at: world, viewport: viewport)
+        guard case .content(let id) = target, let position = index.positionByID[id] else {
             state.doubleClick(target, at: world, isEditable: false) { index.positionByID[$0] != nil }
             return
         }
@@ -523,10 +561,8 @@ struct NoteSurface<ID: Hashable & Sendable>: View {
         let translation: CGSize
     }
 
-    private static func interactionLayout(
-        _ mode: InteractionMachine<ID>.Mode, index: ContentIndex<ID>, excluding excluded: Set<ID>
-    ) -> InteractionLayout? {
-        guard let layout = interactionLayout(mode, index: index) else { return nil }
+    private static func interactionLayout(_ layout: InteractionLayout?, excluding excluded: Set<ID>) -> InteractionLayout? {
+        guard let layout else { return nil }
         guard !excluded.isEmpty else { return layout }
         let entries = layout.entries.filter { !excluded.contains($0.id) }
         guard !entries.isEmpty else { return nil }
@@ -670,9 +706,8 @@ struct NoteSurface<ID: Hashable & Sendable>: View {
     }
 
     private struct ConnectorDrawing {
-        var strokes: [RenderSnapshot.ConnectorStroke] = []
-        var fills: [RenderSnapshot.ConnectorFill] = []
-        var labels: [RenderSnapshot.ConnectorLabel] = []
+        var resting = RenderSnapshot.Connectors()
+        var lifted = RenderSnapshot.Connectors()
     }
 
     private struct StrokeKey: Hashable {
@@ -724,15 +759,30 @@ struct NoteSurface<ID: Hashable & Sendable>: View {
     }
 
     /// Connectors near the visible region, plus those attached to contents being
-    /// dragged or resized, batched by stroke style (C-2).
-    private func connectorDrawing(visibleWorld: CGRect, overrides: [ID: CGRect], joints: [ID: [NoteJoint]]) -> ConnectorDrawing {
+    /// dragged or resized, batched by stroke style (C-2); those with an end in `lifting`
+    /// apart (Stage 2b Z-3).
+    private func connectorDrawing(
+        visibleWorld: CGRect, overrides: [ID: CGRect], joints: [ID: [NoteJoint]], lifting: Set<ID>
+    ) -> ConnectorDrawing {
         guard !connectors.isEmpty else { return ConnectorDrawing() }
         var positions = connectors.positions(intersecting: visibleWorld, attachedTo: overrides.keys)
         // Connectors whose joints move (a joint drag) may leave their indexed bounds.
         if !joints.isEmpty {
             positions = Array(Set(positions).union(joints.keys.compactMap { connectors.positionByID[$0] })).sorted()
         }
-        var drawing = ConnectorDrawing()
+        let isLifted = { (position: Int) in
+            let connection = connectors.records[position].connection
+            return lifting.contains(connection.source.content) || lifting.contains(connection.target.content)
+        }
+        func draw(_ positions: [Int]) -> RenderSnapshot.Connectors {
+            connectorBatches(positions, overrides: overrides, joints: joints)
+        }
+        guard !lifting.isEmpty else { return ConnectorDrawing(resting: draw(positions)) }
+        return ConnectorDrawing(resting: draw(positions.filter { !isLifted($0) }), lifted: draw(positions.filter(isLifted)))
+    }
+
+    private func connectorBatches(_ positions: [Int], overrides: [ID: CGRect], joints: [ID: [NoteJoint]]) -> RenderSnapshot.Connectors {
+        var drawing = RenderSnapshot.Connectors()
         var strokeIndex: [StrokeKey: Int] = [:]
         var fillIndex: [Color: Int] = [:]
         for position in positions {
@@ -1043,11 +1093,13 @@ struct NoteSurface<ID: Hashable & Sendable>: View {
 
     // MARK: - External drops (T-2)
 
-    /// What an external drag is over, as a press finds it.
+    /// What a press, tap, hover or external drag is over (Stage 2h hit priority, Stage 2b
+    /// Z-2): a content, else a connector; a connector before a content behind it.
     private func target(at world: CGPoint, viewport: Viewport) -> NoteTarget<ID> {
-        if let position = index.topmostPosition(at: world) { return .content(index.ids[position]) }
+        let content = index.topmostPosition(at: world)
+        if let content, !index.isBehindConnectors(content) { return .content(index.ids[content]) }
         if let id = connector(at: world, viewport: viewport) { return .connector(id) }
-        return .empty
+        return content.map { .content(index.ids[$0]) } ?? .empty
     }
 
     private func dropDelegate(viewport: Viewport) -> NoteDropDelegate<ID>? {
@@ -1109,9 +1161,7 @@ struct NoteSurface<ID: Hashable & Sendable>: View {
                 let moved = hypot(value.translation.width, value.translation.height)
                 if moved < Self.tapSlop, !pressWasDoubleClick, !state.isViewportGestureActive, !state.isInputClaimed {
                     let world = viewport.screenToWorld(value.startLocation)
-                    let target: NoteTap<ID>.Target = index.topmostPosition(at: world).map { .content(index.ids[$0]) }
-                        ?? connector(at: world, viewport: viewport).map { .connector($0) } ?? .empty
-                    state.tap(target, at: world)
+                    state.tap(target(at: world, viewport: viewport), at: world)
                 }
                 movePointer(to: value.location, viewport: viewport)
                 releasePointer()
@@ -1148,13 +1198,16 @@ struct NoteSurface<ID: Hashable & Sendable>: View {
             state.pressPort(source, at: world, isConnectable: true, declared: true)
             return
         }
-        if let position = index.topmostPosition(at: world) {
-            let ids = index.ids
+        switch target(at: world, viewport: viewport) {
+        case .content(let id):
+            guard let position = positionByID[id] else {
+                preconditionFailure("A hit content is missing from the index")
+            }
             let connectors = connectors
             let index = index
             let snap = configuration.snapGrid.map { InteractionMachine<ID>.Snap(grid: $0, origin: frames[position].origin) }
             state.pressContent(
-                ids[position], additive: additive, at: world,
+                id, additive: additive, at: world,
                 // L-2: a press on a pinned content selects it and moves nothing.
                 startsDrag: !index.isPinned(position),
                 framesInDataOrder: { requested in NoteHierarchy.moveSet(requested, index: index) },
@@ -1162,9 +1215,9 @@ struct NoteSurface<ID: Hashable & Sendable>: View {
                 snap: snap,
                 routesBetween: { moved in connectors.routes(between: moved) }
             )
-        } else if let id = connector(at: world, viewport: viewport) {
+        case .connector(let id):
             state.pressConnector(id, additive: additive)
-        } else {
+        case .empty:
             state.pressEmpty(additive: additive, at: world)
         }
     }

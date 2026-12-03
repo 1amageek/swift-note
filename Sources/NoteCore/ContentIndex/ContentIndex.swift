@@ -36,12 +36,15 @@ final class ContentIndex<ID: Hashable & Sendable> {
     private var pinned: [Bool] = []
     /// Contents that accept drops (G-3).
     private var containers: [Bool] = []
+    /// Contents drawn behind the connectors (Stage 2b Z-1).
+    private var behindConnectors: [Bool] = []
 
     func rotation(_ position: Int) -> CGFloat { rotations.isEmpty ? 0 : rotations[position] }
     func parent(_ position: Int) -> Int? { parents.isEmpty ? nil : parents[position] }
     func isEffectivelyLocked(_ position: Int) -> Bool { effectivelyLocked.isEmpty ? false : effectivelyLocked[position] }
     func isPinned(_ position: Int) -> Bool { pinned.isEmpty ? false : pinned[position] }
     func isContainer(_ position: Int) -> Bool { containers.isEmpty ? false : containers[position] }
+    func isBehindConnectors(_ position: Int) -> Bool { behindConnectors.isEmpty ? false : behindConnectors[position] }
     /// Whether any content accepts drops.
     var hasContainers: Bool { containers.contains(true) }
     /// Whether any content has a parent or children (most notes have none).
@@ -129,6 +132,7 @@ final class ContentIndex<ID: Hashable & Sendable> {
         parents = hasHierarchy ? nextParents : []
         children = hasHierarchy ? nextChildren : []
         containers = builder.containers ?? []
+        behindConnectors = builder.behindConnectors?.contains(true) == true ? builder.behindConnectors ?? [] : []
 
         // L-1, L-2.
         if builder.locked != nil || hasHierarchy {
@@ -186,14 +190,24 @@ final class ContentIndex<ID: Hashable & Sendable> {
         return candidates.filter { placement($0).intersects(rect) }
     }
 
-    /// The content hit at `point` (G-5, RT-3): among the contents whose rotated frame
-    /// contains it, one that is no ancestor of another, front-most.
+    /// Ascending positions in drawing order, back to front (Stage 2b Z-1): those behind the
+    /// connectors, then the others.
+    func drawingOrder(_ positions: [Int]) -> [Int] {
+        guard !behindConnectors.isEmpty else { return positions }
+        return positions.filter { behindConnectors[$0] } + positions.filter { !behindConnectors[$0] }
+    }
+
+    /// The content hit at `point` (G-5, RT-3, Stage 2b Z-2): among the contents whose rotated
+    /// frame contains it (those not behind the connectors, when there are any), one that is
+    /// no ancestor of another, front-most.
     func topmostPosition(at point: CGPoint) -> Int? {
         let probe = CGRect(x: point.x - 0.5, y: point.y - 0.5, width: 1, height: 1)
         let hits = grid.query(probe, frames: bounds).filter { hasRotation ? placement($0).contains(point) : frames[$0].contains(point) }
-        guard hasHierarchy, hits.count > 1 else { return hits.last }
-        let ancestorsOfHits = Set(hits.flatMap(ancestors(of:)))
-        return hits.last { !ancestorsOfHits.contains($0) }
+        let inFront = behindConnectors.isEmpty ? hits : hits.filter { !behindConnectors[$0] }
+        let candidates = inFront.isEmpty ? hits : inFront
+        guard hasHierarchy, candidates.count > 1 else { return candidates.last }
+        let ancestorsOfCandidates = Set(candidates.flatMap(ancestors(of:)))
+        return candidates.last { !ancestorsOfCandidates.contains($0) }
     }
 
     /// A content's frame with its rotation.
@@ -249,6 +263,7 @@ struct ContentIndexBuilder<ID: Hashable & Sendable> {
     var parentIDs: [ID?]?
     var locked: [Bool]?
     var containers: [Bool]?
+    var behindConnectors: [Bool]?
 
     /// Adds one element, or reports it (I-6). Returns whether it was added.
     @discardableResult
@@ -271,7 +286,7 @@ struct ContentIndexBuilder<ID: Hashable & Sendable> {
 
     /// The declared properties of the element just added (Stage 3b), when its collection
     /// declares any.
-    mutating func appendProperties(rotation: CGFloat?, parent: ID??, isLocked: Bool?, isContainer: Bool?) {
+    mutating func appendProperties(rotation: CGFloat?, parent: ID??, isLocked: Bool?, isContainer: Bool?, isBehindConnectors: Bool?) {
         let before = ids.count - 1
         if let rotation {
             if rotations == nil { rotations = [CGFloat](repeating: 0, count: before) }
@@ -289,6 +304,10 @@ struct ContentIndexBuilder<ID: Hashable & Sendable> {
             if containers == nil { containers = [Bool](repeating: false, count: before) }
             containers?.append(isContainer)
         }
+        if let isBehindConnectors {
+            if behindConnectors == nil { behindConnectors = [Bool](repeating: false, count: before) }
+            behindConnectors?.append(isBehindConnectors)
+        }
     }
 
     /// Pads the properties some collections declared to one value per element.
@@ -298,5 +317,6 @@ struct ContentIndexBuilder<ID: Hashable & Sendable> {
         if let current = parentIDs?.count, current < count { parentIDs?.append(contentsOf: repeatElement(nil, count: count - current)) }
         if let current = locked?.count, current < count { locked?.append(contentsOf: repeatElement(false, count: count - current)) }
         if let current = containers?.count, current < count { containers?.append(contentsOf: repeatElement(false, count: count - current)) }
+        if let current = behindConnectors?.count, current < count { behindConnectors?.append(contentsOf: repeatElement(false, count: count - current)) }
     }
 }

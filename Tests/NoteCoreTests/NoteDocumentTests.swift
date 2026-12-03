@@ -151,6 +151,33 @@ struct NoteDocumentTests {
         #expect(Self.rgba(region.image, 15, 15).r > 0.9 && Self.rgba(region.image, 5, 5).a < 0.01)
     }
 
+    @Test("A connector is drawn over a content behind the connectors and under the others (Z-1)")
+    func behindConnectors() throws {
+        // a ──── over "back" and "card" ──── b; "back" is last in the data.
+        let items = [
+            Item(id: "a", frame: CGRect(x: 0, y: 0, width: 20, height: 40)), Item(id: "b", frame: CGRect(x: 180, y: 0, width: 20, height: 40)),
+            Item(id: "card", frame: CGRect(x: 100, y: 0, width: 20, height: 40)), Item(id: "back", frame: CGRect(x: 40, y: 0, width: 100, height: 40)),
+        ]
+        let links = [Link(id: "ab", connection: NoteConnection(source: NoteEndpoint("a"), target: NoteEndpoint("b")))]
+        func image(behind: Set<String>) throws -> CGImage {
+            try Note {
+                NoteContents(items, frame: \.frame) { item in
+                    item.id == "back" ? Color(red: 0, green: 1, blue: 0) : Color(red: 1, green: 0, blue: 0)
+                }
+                .behindConnectors { behind.contains($0.id) }
+                NoteConnectors(links, connection: \.connection) { _ in NoteConnectorStyle(color: Color(red: 0, green: 0, blue: 1), lineWidth: 4, targetMark: .none) }
+            }
+            .snapshot().image
+        }
+        let declared = try image(behind: ["back"])
+        #expect(Self.rgba(declared, 60, 20).b > 0.9, "the connector over the content behind it")
+        #expect(Self.rgba(declared, 60, 5).g > 0.9, "which is drawn")
+        #expect(Self.rgba(declared, 110, 20).r > 0.9, "under a card, which is in front of the content behind")
+        #expect(Self.rgba(declared, 160, 20).b > 0.9)
+        let undeclared = try image(behind: [])
+        #expect(Self.rgba(undeclared, 60, 20).g > 0.9 && Self.rgba(undeclared, 110, 20).g > 0.9, "in data order without it")
+    }
+
     @Test("Every content of the region is drawn in the one pass, more than a pass normally admits (D-3)")
     func snapshotAdmitsAll() throws {
         // 100 contents in a 10 x 10 grid, far more than the default admissions per pass.

@@ -27,6 +27,7 @@ where Data.Element: Identifiable, Data.Element.ID: Sendable {
     var parent: KeyPath<Data.Element, ID?>?
     var isLocked: ((Data.Element) -> Bool)?
     var isContainer: ((Data.Element) -> Bool)?
+    var isBehindConnectors: ((Data.Element) -> Bool)?
     var isLoading: ((Data.Element) -> Bool)?
 
     public init(
@@ -123,6 +124,16 @@ where Data.Element: Identifiable, Data.Element.ID: Sendable {
     public func container(_ isContainer: @escaping (Data.Element) -> Bool) -> NoteContents {
         var copy = self
         copy.isContainer = isContainer
+        return copy
+    }
+
+    /// Contents drawn behind the connectors (Stage 2b Z-1), for example containers and
+    /// areas that connectors cross; a press on a connector over one hits the connector.
+    /// None is by default: connectors are behind every content. Read for every element when
+    /// the app's data changes, so it should only read the element.
+    public func behindConnectors(_ isBehind: @escaping (Data.Element) -> Bool) -> NoteContents {
+        var copy = self
+        copy.isBehindConnectors = isBehind
         return copy
     }
 

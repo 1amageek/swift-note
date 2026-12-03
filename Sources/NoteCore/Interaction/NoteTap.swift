@@ -1,7 +1,8 @@
 import CoreGraphics
 
 /// What a tap, click or external drag is over (Stage 3d T-1, T-2): found as a press finds
-/// it, a content before a connector before empty space.
+/// it, a content before a connector before empty space; a connector comes before a content
+/// declared behind the connectors (Stage 2b Z-2).
 public enum NoteTarget<ID: Hashable & Sendable>: Sendable, Hashable {
     /// A content, editable or not.
     case content(ID)

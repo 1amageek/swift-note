@@ -42,7 +42,7 @@ struct ConnectionTargeting<ID: Hashable & Sendable> {
     func declaredPort(at world: CGPoint, zoom: CGFloat, editing: ID?) -> NoteEndpoint<ID>? {
         let reach = handleSize / zoom
         let probe = CGRect(x: world.x - reach, y: world.y - reach, width: reach * 2, height: reach * 2)
-        for position in index.positions(intersecting: probe).reversed() {
+        for position in index.drawingOrder(index.positions(intersecting: probe)).reversed() {
             let id = index.ids[position]
             guard id != editing else { continue }
             let (contentSource, offset) = source(position)
@@ -71,7 +71,7 @@ struct ConnectionTargeting<ID: Hashable & Sendable> {
             return start(position, at: world, reach: reach, editing: editing, inside: true)
         }
         let probe = CGRect(x: world.x - reach, y: world.y - reach, width: reach * 2, height: reach * 2)
-        for position in index.positions(intersecting: probe).reversed() {
+        for position in index.drawingOrder(index.positions(intersecting: probe)).reversed() {
             if let endpoint = start(position, at: world, reach: reach, editing: editing, inside: false) {
                 return endpoint
             }
@@ -97,9 +97,9 @@ struct ConnectionTargeting<ID: Hashable & Sendable> {
     /// What a draft from `source` connects to at a world point (CN-2), judged by the rule.
     func target(from source: NoteEndpoint<ID>, at point: CGPoint, zoom: CGFloat) -> InteractionMachine<ID>.ConnectTarget? {
         let reach = handleSize / zoom
-        guard let position = index.topmostPosition(at: point) ?? index.positions(intersecting: CGRect(
+        guard let position = index.topmostPosition(at: point) ?? index.drawingOrder(index.positions(intersecting: CGRect(
             x: point.x - reach, y: point.y - reach, width: reach * 2, height: reach * 2
-        )).last else { return nil }
+        ))).last else { return nil }
         let id = index.ids[position]
         let frame = index.frames[position]
         let angle = angle(position)

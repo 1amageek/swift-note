@@ -84,7 +84,7 @@ struct BoardView: View {
 
 A collection declares per-content behavior: `.editable`, `.resizeRule`,
 `.connectable(start:target:)`, `.rotation(\.angle)`, `.parent(\.parentID)` and
-`.container`, `.locked`, `.live`, `.loading`, `.takesPencil`. Several `NoteContents`
+`.container`, `.behindConnectors`, `.locked`, `.live`, `.loading`, `.takesPencil`. Several `NoteContents`
 collections of different types can sit in one note, in drawing order.
 
 ### Connector styles

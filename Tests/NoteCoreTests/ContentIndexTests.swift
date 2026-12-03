@@ -1,4 +1,5 @@
 import CoreGraphics
+import SwiftUI
 import Testing
 @testable import NoteCore
 
@@ -84,5 +85,35 @@ struct ContentIndexTests {
         #expect(index.topmostPosition(at: CGPoint(x: 75, y: 75)).map { index.ids[$0] } == "front")
         #expect(index.topmostPosition(at: CGPoint(x: 10, y: 10)).map { index.ids[$0] } == "back")
         #expect(index.topmostPosition(at: CGPoint(x: 200, y: 200)) == nil)
+    }
+
+    @Test("A content behind the connectors is hit after the others, whatever the data order (Z-2)", .timeLimit(.minutes(1)))
+    func behindConnectors() {
+        let cards = [
+            Card(id: "card", frame: CGRect(x: 0, y: 0, width: 100, height: 100)),
+            Card(id: "back", frame: CGRect(x: 50, y: 50, width: 100, height: 100)),
+            Card(id: "area", frame: CGRect(x: 60, y: 60, width: 20, height: 20)),
+        ]
+        func index(_ behind: Set<String>?) -> ContentIndex<String> {
+            let contents = NoteContents(cards, frame: \.frame) { _ in EmptyView() }
+            var declaration = NoteDeclaration<String>()
+            (behind.map { ids in contents.behindConnectors { ids.contains($0.id) } } ?? contents)._declare(into: &declaration)
+            let index = ContentIndex<String>(cellSize: 64)
+            index.sync(declaration.sources, cellSize: 64)
+            return index
+        }
+        func hit(_ index: ContentIndex<String>, _ x: CGFloat, _ y: CGFloat) -> String? {
+            index.topmostPosition(at: CGPoint(x: x, y: y)).map { index.ids[$0] }
+        }
+        let declared = index(["back", "area"])
+        #expect(hit(declared, 70, 70) == "card", "in front of both, though first in the data")
+        #expect(hit(declared, 120, 120) == "back")
+        #expect(declared.drawingOrder([0, 1, 2]) == [1, 2, 0])
+        let one = index(["back"])
+        #expect(hit(one, 70, 70) == "area")
+        for same in [index(nil), index([])] {
+            #expect(hit(same, 70, 70) == "area" && hit(same, 90, 90) == "back")
+            #expect(same.drawingOrder([0, 1, 2]) == [0, 1, 2])
+        }
     }
 }

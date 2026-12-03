@@ -42,8 +42,9 @@ where Data.Element: Identifiable, Data.Element.ID: Sendable {
         let frame = declaration.frame
         let rotation = declaration.rotation, parent = declaration.parent
         let isLocked = declaration.isLocked, isContainer = declaration.isContainer
+        let isBehind = declaration.isBehindConnectors
         // Most collections declare none of these: their elements pay only for the frame.
-        let declaresProperties = rotation != nil || parent != nil || isLocked != nil || isContainer != nil
+        let declaresProperties = rotation != nil || parent != nil || isLocked != nil || isContainer != nil || isBehind != nil
         for (offset, element) in declaration.data.enumerated() {
             guard builder.append(element.id, frame: element[keyPath: frame], source: source, offset: offset),
                   declaresProperties else { continue }
@@ -51,7 +52,8 @@ where Data.Element: Identifiable, Data.Element.ID: Sendable {
                 rotation: rotation.map { CGFloat(element[keyPath: $0].radians) },
                 parent: parent.map { element[keyPath: $0] },
                 isLocked: isLocked?(element),
-                isContainer: isContainer?(element)
+                isContainer: isContainer?(element),
+                isBehindConnectors: isBehind?(element)
             )
         }
     }

@@ -6,6 +6,8 @@ enum NoteRenderer {
     /// Tag of the symbol holding the contents of the active drag or resize. Chunk tags
     /// are non-negative, so this never collides with one.
     static let interactionTag = -1
+    /// Tag of the symbol holding those of them behind the connectors (Stage 2b Z-3).
+    static let interactionBehindTag = -2
 
     /// Builds the Canvas renderer for one pass from a value snapshot.
     /// - Parameter time: seconds on the display's timeline, for moving dashes (CN-5).
@@ -18,9 +20,11 @@ enum NoteRenderer {
         }
     }
 
-    /// Draws contents in world space under the viewport transform (placeholders of
-    /// contents that are not admitted, chunk symbols in back-to-front order, the
-    /// interaction layer), then the selection decoration in screen space.
+    /// Draws contents in world space under the viewport transform (contents behind the
+    /// connectors, the connectors, the other contents, each as placeholders of those that
+    /// are not admitted and chunk symbols in back-to-front order; then the interaction
+    /// layers with the connectors lifted between them), then the selection decoration in
+    /// screen space.
     ///
     /// `GraphicsContext.resolveSymbol(id:)` scans the whole symbol list on every call
     /// (measured, package SPEC 12.3), so it is called once per visible layer, never once
@@ -39,14 +43,24 @@ enum NoteRenderer {
             var layerContext = world
             layer.draw(&layerContext)
         }
-        drawConnectors(snapshot, time: time, in: &world)
-
         let radius = snapshot.placeholderCornerRadius / viewport.zoom
         let placeholder = GraphicsContext.Shading.color(snapshot.placeholderColor)
+        fillPlaceholders(snapshot.placeholdersBehind[...], radius: radius, shading: placeholder, in: &world)
+        for chunk in snapshot.chunksBehind {
+            draw(chunk, frames: snapshot.layerFrames, radius: radius, placeholder: placeholder, in: &world)
+        }
+        drawConnectors(
+            .init(strokes: snapshot.connectorStrokes, fills: snapshot.connectorFills, labels: snapshot.connectorLabels),
+            zoom: viewport.zoom, time: time, in: &world
+        )
         fillPlaceholders(snapshot.placeholders[...], radius: radius, shading: placeholder, in: &world)
 
         for chunk in snapshot.chunks {
             draw(chunk, frames: snapshot.layerFrames, radius: radius, placeholder: placeholder, in: &world)
+        }
+        if let behind = snapshot.interactionBehind {
+            draw(behind, frames: snapshot.layerFrames, radius: radius, placeholder: placeholder, in: &world)
+            drawConnectors(snapshot.lifted, zoom: viewport.zoom, time: time, in: &world)
         }
         if let interaction = snapshot.interaction {
             draw(interaction, frames: snapshot.layerFrames, radius: radius, placeholder: placeholder, in: &world)
@@ -60,9 +74,12 @@ enum NoteRenderer {
         snapshot.decoration?(&context)
     }
 
-    private nonisolated static func drawConnectors(_ snapshot: RenderSnapshot, time: Double, in context: inout GraphicsContext) {
-        let screen = 1 / max(snapshot.viewport.zoom, 0.0001)
-        for stroke in snapshot.connectorStrokes {
+    private nonisolated static func drawConnectors(
+        _ connectors: RenderSnapshot.Connectors, zoom: CGFloat, time: Double, in context: inout GraphicsContext
+    ) {
+        let zoom = max(zoom, 0.0001)
+        let screen = 1 / zoom
+        for stroke in connectors.strokes {
             // A screen-sized stroke's width, dash and phase are points: in world units they
             // are divided by the zoom.
             let scale = stroke.scalesWithZoom ? 1 : screen
@@ -78,11 +95,10 @@ enum NoteRenderer {
                 )
             )
         }
-        for fill in snapshot.connectorFills {
+        for fill in connectors.fills {
             context.fill(fill.path, with: .color(fill.color))
         }
-        let zoom = max(snapshot.viewport.zoom, 0.0001)
-        for label in snapshot.connectorLabels {
+        for label in connectors.labels {
             // A screen-sized label is drawn around its point at 1 / zoom, so its text keeps
             // its size on screen.
             var labelContext = context

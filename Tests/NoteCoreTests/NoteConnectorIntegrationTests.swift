@@ -17,6 +17,8 @@ extension WindowHostedTests {
             let id: String
             var frame: CGRect
             var table: NoteTableContent?
+            var parent: String?
+            var isGroup = false
         }
 
         struct Link: Identifiable, Hashable {
@@ -69,6 +71,9 @@ extension WindowHostedTests {
                         }
                     }
                     .connectable { _ in true }
+                    .parent(\.parent)
+                    .container(\.isGroup)
+                    .behindConnectors(\.isGroup)
                     NoteConnectors(board.links, connection: \.connection) { [route = board.route] _ in
                         NoteConnectorStyle(route: route, color: .red, lineWidth: 3, targetMark: .none)
                     }
@@ -259,6 +264,55 @@ extension WindowHostedTests {
             defer { window.close() }
             #expect(board.issues == [.danglingConnector("ax")])
             #expect(Self.red(in: window, CGRect(x: 0, y: 0, width: 480, height: 320)) == 0)
+        }
+
+        // MARK: - Contents behind the connectors (Stage 2b Z-1..Z-3)
+
+        /// a ── b inside the opaque group g, which is in front of them in the data.
+        static func groupBoard() -> Board {
+            let board = Board()
+            board.items[0].parent = "g"
+            board.items[1].parent = "g"
+            board.items.append(Item(id: "g", frame: CGRect(x: 20, y: 20, width: 400, height: 120), isGroup: true))
+            return board
+        }
+
+        @Test("A connector over a container is drawn and pressed before it; the container is pressed elsewhere (Z-1, Z-2)", .timeLimit(.minutes(1)))
+        func connectorOverContainer() {
+            let board = Self.groupBoard()
+            let window = Self.makeWindow(board)
+            defer { window.close() }
+            #expect(Self.red(in: window, CGRect(x: 200, y: 60, width: 40, height: 20)) > 20, "drawn over the group")
+            Self.click(CGPoint(x: 220, y: 72), in: window)
+            #expect(board.selection == ["ab"], "the connector, not the group under it")
+            Self.click(CGPoint(x: 220, y: 110), in: window)
+            #expect(board.selection == ["g"])
+            Self.click(CGPoint(x: 90, y: 70), in: window)
+            #expect(board.selection == ["a"], "a member before both")
+            Self.press(CGPoint(x: 220, y: 110), moveTo: CGPoint(x: 220, y: 150), in: window)
+            Self.release(CGPoint(x: 220, y: 150), in: window)
+            #expect(board.items.map(\.frame.minY) == [80, 80, 200, 60], "the group moves with its members")
+        }
+
+        @Test("A dragged or resized container keeps the connectors of its members visible (Z-3)", .timeLimit(.minutes(1)))
+        func draggedContainerKeepsConnectors() {
+            let board = Self.groupBoard()
+            board.links.append(Link(id: "ac", connection: NoteConnection(source: NoteEndpoint("a"), target: NoteEndpoint("c"))))
+            let window = Self.makeWindow(board)
+            defer { window.close() }
+            Self.press(CGPoint(x: 220, y: 110), moveTo: CGPoint(x: 220, y: 140), in: window)
+            #expect(Self.red(in: window, CGRect(x: 200, y: 90, width: 40, height: 20)) > 20, "between members, over the dragged group")
+            // From a's bottom (90, 130) to c's top (90, 200): over the group until 170.
+            #expect(Self.red(in: window, CGRect(x: 80, y: 140, width: 20, height: 20)) > 20, "to an outside content, over the dragged group")
+            Self.release(CGPoint(x: 220, y: 140), in: window)
+            #expect(Self.red(in: window, CGRect(x: 200, y: 90, width: 40, height: 20)) > 20, "at rest again")
+            #expect(board.selection == ["g"])
+
+            // Its bottom trailing corner is at (420, 170).
+            Self.press(CGPoint(x: 420, y: 170), moveTo: CGPoint(x: 440, y: 190), in: window)
+            #expect(Self.red(in: window, CGRect(x: 200, y: 90, width: 40, height: 20)) > 20, "between members, over the resized group")
+            Self.release(CGPoint(x: 440, y: 190), in: window)
+            #expect(board.items[3].frame == CGRect(x: 20, y: 50, width: 420, height: 140))
         }
 
         // MARK: - Joints (Stage 2i)
