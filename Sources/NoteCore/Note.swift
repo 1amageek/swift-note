@@ -41,7 +41,7 @@ public struct Note<ID: Hashable & Sendable, Contents: NoteContent>: View where C
     private var rejectionHandler: ((NoteConnection<ID>) -> Void)?
     private var document: AnyHashable?
     private var affordances: ((NoteAffordanceContext<ID>) -> AnyView)?
-    private var frameAnimation: (animation: NoteViewportAnimation, value: AnyHashable)?
+    private var frameAnimation: (animation: NoteFrameAnimation, value: AnyHashable)?
 
 
     /// Creates a note.
@@ -83,14 +83,18 @@ public struct Note<ID: Hashable & Sendable, Contents: NoteContent>: View where C
         let sources = declaration.sources
         // M-1: frames that come with another value of the app's are moved to.
         let isMoved = frameAnimation.map { state.frameMotionValue != nil && state.frameMotionValue != $0.value } ?? false
-        let drawn = isMoved
-            ? state.drawnFrames(Dictionary(zip(index.ids, index.frames)) { first, _ in first }) { id in index.positionByID[id].map(index.isContainer) ?? false }
-            : [:]
+        let drawn = isMoved ? state.drawnStarts(Dictionary(zip(index.ids, index.frames)) { first, _ in first }) : [:]
         index.sync(sources, cellSize: configuration.gridCellSize)
         state.frameMotionValue = frameAnimation?.value
         if isMoved, let frameAnimation {
-            let start = drawn.filter { id, frame in index.positionByID[id].map { index.frames[$0] != frame } ?? false }
-            state.startFrameMotion(from: start, animation: frameAnimation.animation)
+            var start: [ID: FrameMotion<ID>.Start] = [:]
+            for (id, from) in drawn {
+                guard let position = index.positionByID[id], index.frames[position] != from.frame else { continue }
+                var from = from
+                from.animatesSize = sources[index.sourceIndices[position]].animatesSize(at: index.dataOffsets[position])
+                start[id] = from
+            }
+            state.startFrameMotion(from: start, to: { id in index.positionByID[id].map { index.frames[$0] } }, animation: frameAnimation.animation)
         }
         state.clearLeftFrames()
         connectorIndex.sync(declaration.connectors, contents: index, cellSize: configuration.gridCellSize)
@@ -290,13 +294,13 @@ public struct Note<ID: Hashable & Sendable, Contents: NoteContent>: View where C
     ///
     /// ```swift
     /// Note(selection: $selection) { … }
-    ///     .noteFrameAnimation(.easeInOut(duration: 0.28), value: model.layoutRevision)
+    ///     .noteFrameAnimation(.spring(), value: model.layoutRevision)
     /// ```
     ///
     /// Only drawing follows: the app's frames hold at once for hit testing and edits. Frames
     /// changed without a change of `value` are drawn at once, and so is everything while the
     /// user drags or prefers reduced motion.
-    public func noteFrameAnimation(_ animation: NoteViewportAnimation = .easeInOut(duration: 0.28), value: some Hashable & Sendable) -> Note {
+    public func noteFrameAnimation(_ animation: NoteFrameAnimation = .default, value: some Hashable & Sendable) -> Note {
         var copy = self
         copy.frameAnimation = (animation, AnyHashable(value))
         return copy

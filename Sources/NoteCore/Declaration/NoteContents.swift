@@ -26,6 +26,7 @@ where Data.Element: Identifiable, Data.Element.ID: Sendable {
     var rotation: KeyPath<Data.Element, Angle>?
     var parent: KeyPath<Data.Element, ID?>?
     var isLocked: ((Data.Element) -> Bool)?
+    var animatesSize: (Data.Element) -> Bool = { _ in false }
     var isContainer: ((Data.Element) -> Bool)?
     var isBehindConnectors: ((Data.Element) -> Bool)?
     var isLoading: ((Data.Element) -> Bool)?
@@ -153,6 +154,15 @@ where Data.Element: Identifiable, Data.Element.ID: Sendable {
     public func behindConnectors(_ isBehind: @escaping (Data.Element) -> Bool) -> NoteContents {
         var copy = self
         copy.isBehindConnectors = isBehind
+        return copy
+    }
+
+    /// Whether a motion to new frames (`noteFrameAnimation`) also moves the element's size.
+    /// By default a content has its new size at once, so it is laid out once; a size that
+    /// moves is laid out for every step.
+    public func animatesSize(_ animatesSize: @escaping (Data.Element) -> Bool) -> NoteContents {
+        var copy = self
+        copy.animatesSize = animatesSize
         return copy
     }
 

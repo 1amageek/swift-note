@@ -111,7 +111,7 @@ struct NoteSurface<ID: Hashable & Sendable>: View {
 
         // M-1, M-4: contents on their way to the app's frames.
         let motion: [ID: CGRect] = reduceMotion || machine.mode != .idle ? [:] : state.motionFrames { id in
-            positionByID[id].map { (frames[$0], index.isContainer($0)) }
+            positionByID[id].map { frames[$0] }
         }
         // Live contents (L-2): who draws each registered one this pass.
         let overrides = machine.overrides.merging(motion) { operation, _ in operation }
@@ -594,8 +594,8 @@ struct NoteSurface<ID: Hashable & Sendable>: View {
         }
     }
 
-    /// The contents on their way and, above a container on its way, everything in it (M-3):
-    /// at rest it would be covered by the container's layer.
+    /// The contents on their way with their descendants above them (M-3), as while a content
+    /// is resized: at rest they would be covered by its layer.
     private static func motionLayout(_ motion: [ID: CGRect], index: ContentIndex<ID>, near area: CGRect) -> InteractionLayout? {
         var positions = Set<Int>()
         for id in motion.keys {

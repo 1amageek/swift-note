@@ -2042,16 +2042,20 @@ The app lays its contents out, for example after a drop, and the contents go to 
 frames instead of appearing there.
 
 - M-1 `noteFrameAnimation(_:value:)`: frames that the app changes together with another value
-  of its own are moved to, from where the contents are drawn, along the animation's curve, and
-  end exactly at the app's frames. The first value moves nothing; frames changed without
-  another value are drawn at once. Only drawing follows: the app's frames hold at once for hit
-  testing, edits (`before`), rectangle selection and the index.
-- M-2 A motion starts where a content is drawn: at its frame, on the way of a running motion
-  (which it replaces), or where the operation that caused the change left it, so a dropped
-  content goes from the drop to its place.
-- M-3 Origins move; the size of a container moves with it, the size of another content is its
-  new one at once. A container on its way is drawn with everything in it above it. Connectors,
-  selection, accessories and live views follow what is drawn.
+  of its own are moved to, from where the contents are drawn, by a spring or evenly, and end
+  exactly at the app's frames, at the latest after 2 s. The first value moves nothing; frames
+  changed without another value are drawn at once. Only drawing follows: the app's frames hold
+  at once for hit testing, edits (`before`), rectangle selection and the index. What moves
+  where and why is the app's.
+- M-2 A motion starts where a content is drawn and, with a spring, at the speed it has: at its
+  frame at rest, on the way of a running motion (which it replaces), or where the operation
+  that caused the change left it, at the pointer's speed over its last 80 ms (at most 2,500
+  points a second; none when it had stopped), so a dropped content goes from the drop to its
+  place.
+- M-3 Origins move. A size moves with it only for elements the app declares `animatesSize`,
+  which do not bounce; another content has its new size at once. A content on its way is
+  drawn with its descendants above it, as while it is resized. Connectors, selection,
+  accessories and live views follow what is drawn.
 - M-4 While the user operates, and with reduced motion, everything is drawn at the app's
   frames. A press during a motion acts on the app's frames.
 - M-5 A document switch, or the surface going away, ends the motion.
@@ -2060,9 +2064,9 @@ frames instead of appearing there.
 
 | Contract | Evidence |
 |---|---|
-| M-1 on the way and at the end (pixels), the app's frames meanwhile, no motion without a new value or for the first one; M-2 from the drop; a second change replaces the first; M-3 a container's members above it; M-4 a drag during a motion | `NoteFrameMotionTests` (real `Note`, window events) |
-| M-2, M-3 values | `FrameMotionTests` |
-| Mutants: no members above a container, not from the drop, not from the way, no motion — all rejected | |
-| Earlier behavior | `swift test` (macOS): 335 + 29 + 7 tests pass; iPad simulator: 203 + 32 + 7 tests pass |
+| M-1 on the way and at the end (pixels), the app's frames meanwhile, no motion without a new value or for the first one; M-2 from the drop; a second change replaces the first; M-3 descendants above a content whose size moves; M-4 a drag during a motion | `NoteFrameMotionTests` (real `Note`, window events) |
+| M-1 springs (fast at once, past the place and back, exact end), M-2 speeds kept, M-3 sizes | `FrameMotionTests` |
+| Mutants: no descendants above a content, not from the drop, not from the way, no motion — all rejected | |
+| Earlier behavior | `swift test` (macOS): 337 + 29 + 7 tests pass; iPad simulator: 205 + 32 + 7 tests pass |
 
 Not verified: reduced motion by pixels; real fingers on an iPad.

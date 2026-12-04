@@ -52,9 +52,12 @@ final class SurfaceState<ID: Hashable & Sendable> {
     @ObservationIgnored private var frameMotionTimer: Timer?
     /// The value the app's last frames came with (M-1); nil before the first.
     @ObservationIgnored var frameMotionValue: AnyHashable?
-    /// Where an operation left its contents, until the app's next frames (M-2).
+    /// Where an operation left its contents and how fast, until the app's next frames (M-2).
     @ObservationIgnored private var leftFrames: [ID: CGRect] = [:]
+    @ObservationIgnored private var leftVelocity: CGVector = .zero
     @ObservationIgnored private var leftAt = ContinuousClock.now
+    /// The pointer's last moments, in world points.
+    @ObservationIgnored private var pointerTrail: [(point: CGPoint, time: ContinuousClock.Instant)] = []
 
     /// App binding written once when a viewport interaction ends.
     @ObservationIgnored var viewportBinding: Binding<Viewport>?
@@ -258,25 +261,31 @@ final class SurfaceState<ID: Hashable & Sendable> {
 
     // MARK: - Frame motion
 
-    /// Where contents are drawn now, given the app's frames and which are containers.
-    func motionFrames(_ target: (ID) -> (frame: CGRect, isContainer: Bool)?) -> [ID: CGRect] {
+    /// Where contents are drawn now, given the app's frames.
+    func motionFrames(_ target: (ID) -> CGRect?) -> [ID: CGRect] {
         guard let frameMotion else { return [:] }
         var result: [ID: CGRect] = [:]
         for id in frameMotion.start.keys {
-            if let target = target(id), let frame = frameMotion.frame(id, target: target.frame, sizeFollows: target.isContainer) {
-                result[id] = frame
-            }
+            if let target = target(id), let place = frameMotion.place(id, target: target) { result[id] = place.frame }
         }
         return result
     }
 
-    /// Where the contents with these frames were last drawn: on their way, where an operation
-    /// left them, or at their frames.
-    func drawnFrames(_ frames: [ID: CGRect], isContainer: (ID) -> Bool) -> [ID: CGRect] {
-        let moving = motionFrames { id in frames[id].map { ($0, isContainer(id)) } }
+    /// Where the contents with these frames were last drawn and how fast they go: on their
+    /// way, where an operation left them, or at rest.
+    func drawnStarts(_ frames: [ID: CGRect]) -> [ID: FrameMotion<ID>.Start] {
         // An operation the app did not take over is drawn at the app's frames by then.
-        let left = ContinuousClock.now - leftAt < .milliseconds(250) ? leftFrames.filter { frames[$0.key] != nil } : [:]
-        return frames.merging(moving) { $1 }.merging(left) { $1 }
+        let isLeft = ContinuousClock.now - leftAt < .milliseconds(250)
+        return frames.reduce(into: [:]) { result, item in
+            let (id, frame) = item
+            if isLeft, let left = leftFrames[id] {
+                result[id] = .init(frame: left, velocity: leftVelocity)
+            } else if let place = frameMotion?.place(id, target: frame) {
+                result[id] = .init(frame: place.frame, velocity: place.velocity)
+            } else {
+                result[id] = .init(frame: frame)
+            }
+        }
     }
 
     /// The app's frames were taken over.
@@ -285,30 +294,46 @@ final class SurfaceState<ID: Hashable & Sendable> {
     }
 
     /// M-1, M-2: the contents go from `start` to the app's frames. Another start replaces a
-    /// running one, from where its contents are.
-    func startFrameMotion(from start: [ID: CGRect], animation: NoteViewportAnimation) {
+    /// running one, from where its contents are and at their speed.
+    func startFrameMotion(from start: [ID: FrameMotion<ID>.Start], to target: (ID) -> CGRect?, animation: NoteFrameAnimation) {
         stopFrameMotion()
         guard !start.isEmpty, animation.duration > 0 else { return }
-        frameMotion = FrameMotion(animation: animation, start: start)
+        let motion = FrameMotion(animation: animation, start: start)
+        let end = motion.end(target)
+        guard end > 0 else { return }
+        frameMotion = motion
         let began = ContinuousClock.now
         // A timer in every run loop mode: a motion goes on while a menu or a drag tracks
         // events, when a task on the main actor may wait until it ends.
         let timer = Timer(timeInterval: 1.0 / 120, repeats: true) { [weak self] timer in
             guard let self else { return timer.invalidate() }
-            MainActor.assumeIsolated { self.advanceFrameMotion(since: began) }
+            MainActor.assumeIsolated { self.advanceFrameMotion(since: began, until: end) }
         }
         RunLoop.main.add(timer, forMode: .common)
         frameMotionTimer = timer
     }
 
-    private func advanceFrameMotion(since began: ContinuousClock.Instant) {
-        guard let motion = frameMotion else { return stopFrameMotion() }
+    private func advanceFrameMotion(since began: ContinuousClock.Instant, until end: Double) {
         let elapsed = ContinuousClock.now - began
         let seconds = Double(elapsed.components.seconds) + Double(elapsed.components.attoseconds) / 1e18
-        let progress = motion.animation.progress(at: seconds)
-        frameMotion?.progress = progress
-        if progress >= 1 { stopFrameMotion() }
+        frameMotion?.time = seconds
+        if seconds >= end { stopFrameMotion() }
         frameMotionTick &+= 1
+    }
+
+    /// How fast the pointer went when it was released, at most `limit` world points a second;
+    /// none when it had stopped.
+    private func releaseVelocity(limit: CGFloat = 2500) -> CGVector {
+        let now = ContinuousClock.now
+        let recent = pointerTrail.filter { now - $0.time < .milliseconds(80) }
+        guard let first = recent.first, let last = recent.last else { return .zero }
+        let span = last.time - first.time
+        let seconds = CGFloat(Double(span.components.seconds) + Double(span.components.attoseconds) / 1e18)
+        guard seconds > 0.008 else { return .zero }
+        let velocity = CGVector(dx: (last.point.x - first.point.x) / seconds, dy: (last.point.y - first.point.y) / seconds)
+        let speed = hypot(velocity.dx, velocity.dy)
+        guard speed > limit else { return velocity }
+        return CGVector(dx: velocity.dx / speed * limit, dy: velocity.dy / speed * limit)
     }
 
     private func stopFrameMotion() {
@@ -408,6 +433,9 @@ final class SurfaceState<ID: Hashable & Sendable> {
         connectTarget: (NoteEndpoint<ID>, CGPoint) -> InteractionMachine<ID>.ConnectTarget?
     ) {
         machine.move(to: point, contents: contents, connectTarget: connectTarget)
+        let now = ContinuousClock.now
+        pointerTrail.removeAll { now - $0.time > .milliseconds(200) }
+        pointerTrail.append((point, now))
     }
 
     func releasePointer(isPresent: (ID) -> Bool, dropTarget: ((ID, CGRect) -> InteractionMachine<ID>.DropTarget)? = nil) {
@@ -543,6 +571,8 @@ final class SurfaceState<ID: Hashable & Sendable> {
                 case .move, .resize:
                     for change in edit.changes { leftFrames[change.id] = change.after }
                     leftAt = .now
+                    if case .move = edit { leftVelocity = releaseVelocity() } else { leftVelocity = .zero }
+                    pointerTrail = []
                 default:
                     break
                 }

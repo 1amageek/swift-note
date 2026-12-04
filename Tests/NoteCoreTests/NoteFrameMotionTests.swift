@@ -12,7 +12,7 @@ extension WindowHostedTests {
     struct NoteFrameMotionTests {
         typealias Base = NoteInteractionIntegrationTests
 
-        struct Item: Identifiable { let id: String; var frame: CGRect; var parent: String?; var color: Color = .black; var isContainer = false }
+        struct Item: Identifiable { let id: String; var frame: CGRect; var parent: String?; var color: Color = .black; var isBelow = false }
 
         @MainActor
         @Observable
@@ -50,8 +50,8 @@ extension WindowHostedTests {
                         item.color.frame(maxWidth: .infinity, maxHeight: .infinity)
                     }
                     .parent(\.parent)
-                    .container { $0.isContainer }
-                    .behindConnectors { $0.isContainer }
+                    .behindConnectors { $0.isBelow }
+                    .animatesSize { $0.isBelow }
                 }
                 .noteFrameAnimation(.linear(duration: 0.8), value: board.revision)
                 .noteSelectionDecoration(nil)
@@ -128,18 +128,18 @@ extension WindowHostedTests {
             #expect(try #require(Self.ink(window)).minX == 40)
         }
 
-        @Test("A container that grows is drawn with its resting members above it (M-3)", .timeLimit(.minutes(1)))
-        func container() throws {
+        @Test("A content whose size moves is drawn with its resting descendants above it (M-3)", .timeLimit(.minutes(1)))
+        func descendants() throws {
             let board = Board([
-                Item(id: "group", frame: CGRect(x: 10, y: 10, width: 120, height: 120), color: .yellow, isContainer: true),
-                Item(id: "member", frame: CGRect(x: 40, y: 40, width: 40, height: 40), parent: "group"),
+                Item(id: "parent", frame: CGRect(x: 10, y: 10, width: 120, height: 120), color: .yellow, isBelow: true),
+                Item(id: "child", frame: CGRect(x: 40, y: 40, width: 40, height: 40), parent: "parent"),
             ])
             let window = Self.makeWindow(board)
             defer { window.close() }
-            board.set("group", CGPoint(x: 10, y: 10), size: CGSize(width: 360, height: 240), moves: true)
+            board.set("parent", CGPoint(x: 10, y: 10), size: CGSize(width: 360, height: 240), moves: true)
             for _ in 0..<5 {
                 Self.wait(0.1, window)
-                #expect(Self.ink(window) == CGRect(x: 40, y: 40, width: 40, height: 40), "the member stays visible")
+                #expect(Self.ink(window) == CGRect(x: 40, y: 40, width: 40, height: 40), "it stays visible")
             }
             Self.wait(0.8, window)
             #expect(Self.ink(window) == CGRect(x: 40, y: 40, width: 40, height: 40))
