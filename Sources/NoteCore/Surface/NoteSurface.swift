@@ -81,6 +81,7 @@ struct NoteSurface<ID: Hashable & Sendable>: View {
         let machine = state.machine
         let editing = state.editing
         _ = state.admissionTick
+        _ = state.frameMotionTick
 
         let visibleWorld = viewport.screenToWorld(CGRect(origin: .zero, size: size))
         let enterRect = visibleWorld.insetBy(
@@ -108,14 +109,20 @@ struct NoteSurface<ID: Hashable & Sendable>: View {
             admissions: configuration.admissionsPerPass
         )
 
+        // M-1, M-4: contents on their way to the app's frames.
+        let motion: [ID: CGRect] = reduceMotion || machine.mode != .idle ? [:] : state.motionFrames { id in
+            positionByID[id].map { (frames[$0], index.isContainer($0)) }
+        }
         // Live contents (L-2): who draws each registered one this pass.
-        let overrides = machine.overrides
+        let overrides = machine.overrides.merging(motion) { operation, _ in operation }
         let live = liveState(editing: editing, overrides: overrides, frames: frames, positionByID: positionByID, offsets: offsets,
                              resident: residency.resident, visibleWorld: visibleWorld, zoom: viewport.zoom)
 
         // Contents being dragged or resized are drawn by the interaction layer only; the
         // edited content and contents the overlay shows are drawn by their live views only.
-        let operation = Self.interactionLayout(machine.mode, index: index)
+        let operation = motion.isEmpty
+            ? Self.interactionLayout(machine.mode, index: index)
+            : Self.motionLayout(motion, index: index, near: enterRect)
         var interaction = Self.interactionLayout(operation, excluding: live.overlayOwned)
         if let layout = interaction, index.hasRotation {
             // The layer holds the rotated contents (Stage 3b RT-2).
@@ -207,7 +214,7 @@ struct NoteSurface<ID: Hashable & Sendable>: View {
         let selection = state.selection
         let selectionContext = selectionContext(
             machine: machine, selection: selection, editing: editing, visibleWorld: visibleWorld,
-            viewport: viewport, frames: frames, positionByID: positionByID, offsets: offsets
+            viewport: viewport, frames: frames, positionByID: positionByID, offsets: offsets, overrides: overrides
         )
         let decorate: (@Sendable (inout GraphicsContext) -> Void)?
         if let drawer = decoration {
@@ -587,6 +594,23 @@ struct NoteSurface<ID: Hashable & Sendable>: View {
         }
     }
 
+    /// The contents on their way and, above a container on its way, everything in it (M-3):
+    /// at rest it would be covered by the container's layer.
+    private static func motionLayout(_ motion: [ID: CGRect], index: ContentIndex<ID>, near area: CGRect) -> InteractionLayout? {
+        var positions = Set<Int>()
+        for id in motion.keys {
+            guard let position = index.positionByID[id] else { continue }
+            positions.insert(position)
+            positions.formUnion(index.descendants(of: position))
+        }
+        let entries = positions.sorted().compactMap { position -> (id: ID, frame: CGRect)? in
+            let id = index.ids[position], frame = motion[index.ids[position]] ?? index.frames[position]
+            return frame.intersects(area) ? (id, frame) : nil
+        }
+        guard !entries.isEmpty else { return nil }
+        return InteractionLayout(entries: entries, bounds: entries.reduce(CGRect.null) { $0.union($1.frame) }, translation: .zero)
+    }
+
     // MARK: - Selection context
 
     /// The selection as the app draws it or places controls with, in screen space.
@@ -598,9 +622,9 @@ struct NoteSurface<ID: Hashable & Sendable>: View {
         viewport: Viewport,
         frames: [CGRect],
         positionByID: [ID: Int],
-        offsets: [Int]
+        offsets: [Int],
+        overrides: [ID: CGRect]
     ) -> NoteSelectionContext<ID> {
-        let overrides = machine.overrides
         var items: [NoteSelectionContext<ID>.Item] = []
         for id in machine.highlighted(selection: selection) {
             let frame = overrides[id] ?? positionByID[id].map { frames[$0] }

@@ -2034,3 +2034,35 @@ states; only the drop target of a release carries a slot.
 | Table pan, 2,000 tables, two runs each, p95 at 16 admissions | before 10.6 and 11.6 ms, after 11.7 and 11.9 ms; medians 0.35–0.38 and 0.40 ms |
 
 Not verified: real fingers on an iPad; `heldContentCornerRadius` by pixels.
+
+
+# NoteCore — Stage 3l Contract (Frame Motion)
+
+The app lays its contents out, for example after a drop, and the contents go to their new
+frames instead of appearing there.
+
+- M-1 `noteFrameAnimation(_:value:)`: frames that the app changes together with another value
+  of its own are moved to, from where the contents are drawn, along the animation's curve, and
+  end exactly at the app's frames. The first value moves nothing; frames changed without
+  another value are drawn at once. Only drawing follows: the app's frames hold at once for hit
+  testing, edits (`before`), rectangle selection and the index.
+- M-2 A motion starts where a content is drawn: at its frame, on the way of a running motion
+  (which it replaces), or where the operation that caused the change left it, so a dropped
+  content goes from the drop to its place.
+- M-3 Origins move; the size of a container moves with it, the size of another content is its
+  new one at once. A container on its way is drawn with everything in it above it. Connectors,
+  selection, accessories and live views follow what is drawn.
+- M-4 While the user operates, and with reduced motion, everything is drawn at the app's
+  frames. A press during a motion acts on the app's frames.
+- M-5 A document switch, or the surface going away, ends the motion.
+
+## Stage 3l verification (2026-12-04)
+
+| Contract | Evidence |
+|---|---|
+| M-1 on the way and at the end (pixels), the app's frames meanwhile, no motion without a new value or for the first one; M-2 from the drop; a second change replaces the first; M-3 a container's members above it; M-4 a drag during a motion | `NoteFrameMotionTests` (real `Note`, window events) |
+| M-2, M-3 values | `FrameMotionTests` |
+| Mutants: no members above a container, not from the drop, not from the way, no motion — all rejected | |
+| Earlier behavior | `swift test` (macOS): 335 + 29 + 7 tests pass; iPad simulator: 203 + 32 + 7 tests pass |
+
+Not verified: reduced motion by pixels; real fingers on an iPad.

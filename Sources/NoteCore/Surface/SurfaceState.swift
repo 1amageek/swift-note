@@ -45,6 +45,16 @@ final class SurfaceState<ID: Hashable & Sendable> {
     @ObservationIgnored var surfaceSize: CGSize = .zero
     /// The running viewport animation (Stage 3c V-3).
     @ObservationIgnored private var viewportAnimation: Task<Void, Never>?
+    /// Contents moving to the app's frames (Stage 3l). Written while the note's body runs, so
+    /// it is not observed; `frameMotionTick` redraws the surface.
+    @ObservationIgnored private(set) var frameMotion: FrameMotion<ID>?
+    private(set) var frameMotionTick = 0
+    @ObservationIgnored private var frameMotionTimer: Timer?
+    /// The value the app's last frames came with (M-1); nil before the first.
+    @ObservationIgnored var frameMotionValue: AnyHashable?
+    /// Where an operation left its contents, until the app's next frames (M-2).
+    @ObservationIgnored private var leftFrames: [ID: CGRect] = [:]
+    @ObservationIgnored private var leftAt = ContinuousClock.now
 
     /// App binding written once when a viewport interaction ends.
     @ObservationIgnored var viewportBinding: Binding<Viewport>?
@@ -244,6 +254,67 @@ final class SurfaceState<ID: Hashable & Sendable> {
                 }
             }
         }
+    }
+
+    // MARK: - Frame motion
+
+    /// Where contents are drawn now, given the app's frames and which are containers.
+    func motionFrames(_ target: (ID) -> (frame: CGRect, isContainer: Bool)?) -> [ID: CGRect] {
+        guard let frameMotion else { return [:] }
+        var result: [ID: CGRect] = [:]
+        for id in frameMotion.start.keys {
+            if let target = target(id), let frame = frameMotion.frame(id, target: target.frame, sizeFollows: target.isContainer) {
+                result[id] = frame
+            }
+        }
+        return result
+    }
+
+    /// Where the contents with these frames were last drawn: on their way, where an operation
+    /// left them, or at their frames.
+    func drawnFrames(_ frames: [ID: CGRect], isContainer: (ID) -> Bool) -> [ID: CGRect] {
+        let moving = motionFrames { id in frames[id].map { ($0, isContainer(id)) } }
+        // An operation the app did not take over is drawn at the app's frames by then.
+        let left = ContinuousClock.now - leftAt < .milliseconds(250) ? leftFrames.filter { frames[$0.key] != nil } : [:]
+        return frames.merging(moving) { $1 }.merging(left) { $1 }
+    }
+
+    /// The app's frames were taken over.
+    func clearLeftFrames() {
+        leftFrames = [:]
+    }
+
+    /// M-1, M-2: the contents go from `start` to the app's frames. Another start replaces a
+    /// running one, from where its contents are.
+    func startFrameMotion(from start: [ID: CGRect], animation: NoteViewportAnimation) {
+        stopFrameMotion()
+        guard !start.isEmpty, animation.duration > 0 else { return }
+        frameMotion = FrameMotion(animation: animation, start: start)
+        let began = ContinuousClock.now
+        // A timer in every run loop mode: a motion goes on while a menu or a drag tracks
+        // events, when a task on the main actor may wait until it ends.
+        let timer = Timer(timeInterval: 1.0 / 120, repeats: true) { [weak self] timer in
+            guard let self else { return timer.invalidate() }
+            MainActor.assumeIsolated { self.advanceFrameMotion(since: began) }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        frameMotionTimer = timer
+    }
+
+    private func advanceFrameMotion(since began: ContinuousClock.Instant) {
+        guard let motion = frameMotion else { return stopFrameMotion() }
+        let elapsed = ContinuousClock.now - began
+        let seconds = Double(elapsed.components.seconds) + Double(elapsed.components.attoseconds) / 1e18
+        let progress = motion.animation.progress(at: seconds)
+        frameMotion?.progress = progress
+        if progress >= 1 { stopFrameMotion() }
+        frameMotionTick &+= 1
+    }
+
+    private func stopFrameMotion() {
+        frameMotionTimer?.invalidate()
+        frameMotionTimer = nil
+        frameMotion = nil
     }
 
     private func stopViewportAnimation() {
@@ -447,6 +518,7 @@ final class SurfaceState<ID: Hashable & Sendable> {
     /// Cancels pending work and any active interaction. Called when the surface disappears.
     func shutdown() {
         stopViewportAnimation()
+        stopFrameMotion()
         viewportEndTask?.cancel()
         viewportEndTask = nil
         // The cancelled task would have ended the viewport interaction; a surface that
@@ -467,6 +539,13 @@ final class SurfaceState<ID: Hashable & Sendable> {
             case .setEditing(let id):
                 editingBinding?.wrappedValue = id
             case .edit(let edit):
+                switch edit {
+                case .move, .resize:
+                    for change in edit.changes { leftFrames[change.id] = change.after }
+                    leftAt = .now
+                default:
+                    break
+                }
                 editHandler?(edit)
             case .event(let event):
                 interactionHandler?(event)

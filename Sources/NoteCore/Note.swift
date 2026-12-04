@@ -41,6 +41,7 @@ public struct Note<ID: Hashable & Sendable, Contents: NoteContent>: View where C
     private var rejectionHandler: ((NoteConnection<ID>) -> Void)?
     private var document: AnyHashable?
     private var affordances: ((NoteAffordanceContext<ID>) -> AnyView)?
+    private var frameAnimation: (animation: NoteViewportAnimation, value: AnyHashable)?
 
 
     /// Creates a note.
@@ -80,7 +81,18 @@ public struct Note<ID: Hashable & Sendable, Contents: NoteContent>: View where C
         var declaration = NoteDeclaration<ID>()
         contents._declare(into: &declaration)
         let sources = declaration.sources
+        // M-1: frames that come with another value of the app's are moved to.
+        let isMoved = frameAnimation.map { state.frameMotionValue != nil && state.frameMotionValue != $0.value } ?? false
+        let drawn = isMoved
+            ? state.drawnFrames(Dictionary(zip(index.ids, index.frames)) { first, _ in first }) { id in index.positionByID[id].map(index.isContainer) ?? false }
+            : [:]
         index.sync(sources, cellSize: configuration.gridCellSize)
+        state.frameMotionValue = frameAnimation?.value
+        if isMoved, let frameAnimation {
+            let start = drawn.filter { id, frame in index.positionByID[id].map { index.frames[$0] != frame } ?? false }
+            state.startFrameMotion(from: start, animation: frameAnimation.animation)
+        }
+        state.clearLeftFrames()
         connectorIndex.sync(declaration.connectors, contents: index, cellSize: configuration.gridCellSize)
         state.ports.prune { [index] id in index.positionByID[id] != nil }
         state.dragRegions.prune { [index] id in index.positionByID[id] != nil }
@@ -271,6 +283,23 @@ public struct Note<ID: Hashable & Sendable, Contents: NoteContent>: View where C
             if ports.contains(where: { !standard.contains($0) }) { incomplete.insert(record.id) }
         }
         return NoteSnapshot(image: image, region: bounds, incomplete: incomplete)
+    }
+
+    /// Moves contents to frames the app changes together with `value`, from where they are
+    /// drawn (Stage 3l), for example when the app lays contents out after a drop:
+    ///
+    /// ```swift
+    /// Note(selection: $selection) { … }
+    ///     .noteFrameAnimation(.easeInOut(duration: 0.28), value: model.layoutRevision)
+    /// ```
+    ///
+    /// Only drawing follows: the app's frames hold at once for hit testing and edits. Frames
+    /// changed without a change of `value` are drawn at once, and so is everything while the
+    /// user drags or prefers reduced motion.
+    public func noteFrameAnimation(_ animation: NoteViewportAnimation = .easeInOut(duration: 0.28), value: some Hashable & Sendable) -> Note {
+        var copy = self
+        copy.frameAnimation = (animation, AnyHashable(value))
+        return copy
     }
 
     /// Names the document the note shows (Stage 3f D-2). When it changes, the note
