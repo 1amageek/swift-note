@@ -1202,33 +1202,15 @@ struct NoteSurface<ID: Hashable & Sendable>: View {
     private func releasePointer() {
         let index = index
         let connectors = connectors
-        let moving = Set(state.machine.overrides.keys)
-        let slots = state.slots
-        var taken = Set<SlotPlacement.Landing<ID>>()
+        let dropping = dropping
         state.releasePointer(
             isPresent: { index.positionByID[$0] != nil || connectors.positionByID[$0] != nil },
-            dropTarget: index.hasHierarchy || index.hasContainers || !slots.isEmpty
-                ? { root, frame in
-                    if SlotPlacement.staysInSlot(root, frame: frame, index: index, slots: slots) {
-                        let parent = index.positionByID[root].flatMap { index.parent($0) }.map { index.ids[$0] }
-                        return .init(parent: parent)
-                    }
-                    if fillsSlots(root),
-                       let landing = SlotPlacement.landing(root, frame: frame, moving: moving, taken: taken, index: index, slots: slots) {
-                        taken.insert(landing)
-                        return .init(parent: landing.content, slot: landing.slot)
-                    }
-                    return .init(parent: NoteHierarchy.dropTarget(root, frame: frame, moving: moving, index: index))
-                }
-                : nil
+            dropTarget: dropping.target(moving: Set(state.machine.overrides.keys))
         )
     }
 
-    /// Whether the app lets a content be dropped into a slot (Stage 3k S-4).
-    private func fillsSlots(_ id: ID) -> Bool {
-        guard let position = index.positionByID[id] else { return false }
-        let (contentSource, offset) = source(position)
-        return contentSource.fillsSlots(at: offset)
+    private var dropping: DropTargeting<ID> {
+        DropTargeting(index: index, sources: sources, slots: state.slots)
     }
 
     /// The slot a drag would end in, in world space (Stage 3k S-5).
@@ -1236,7 +1218,7 @@ struct NoteSurface<ID: Hashable & Sendable>: View {
         guard case .drag(let drag) = mode, drag.translation != .zero, !state.slots.isEmpty else { return nil }
         let moving = Set(overrides.keys)
         for root in drag.hierarchy.roots {
-            guard let frame = overrides[root], fillsSlots(root),
+            guard let frame = overrides[root], dropping.fillsSlots(root),
                   !SlotPlacement.staysInSlot(root, frame: frame, index: index, slots: state.slots) else { continue }
             if let landing = SlotPlacement.landing(root, frame: frame, moving: moving, index: index, slots: state.slots) { return landing.frame }
         }

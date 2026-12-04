@@ -2070,3 +2070,35 @@ frames instead of appearing there.
 | Earlier behavior | `swift test` (macOS): 337 + 29 + 7 tests pass; iPad simulator: 205 + 32 + 7 tests pass |
 
 Not verified: reduced motion by pixels; real fingers on an iPad.
+
+
+# NoteCore — Stage 3m Contract (App-Driven Moves)
+
+An app goes on with a drag that the note cannot: the document it began in is no longer shown.
+Which document is shown, when, and what is moved between documents is the app's.
+
+- AM-1 `NoteMoveController`, attached with `noteMoveController(_:)`: `begin(_:at:)` starts a
+  move of contents the note shows, with their descendants (G-2, not locked ones), `move(to:)`
+  moves it. Only while no interaction is active, and not in a read-only note. It is drawn,
+  snaps and lifts as a pointer's move; the selection stays. The pointer, a claimed input and a
+  two-finger gesture neither move, end nor cancel it (as CN-3 for drafts).
+- AM-2 `end()` drops it as a release does (containers, slots) with one `.move` edit, also when
+  it has not moved: the app may have put the contents there for it.
+- AM-3 `cancel()`, a document switch, the surface going away and the app's data changing under
+  it (as for a pointer's move) end it without an edit.
+- AM-4 A document switch ends the interaction of the document no longer shown at once, also
+  where the platform keeps its view until the touch ends (iOS): its release edits nothing.
+
+## Stage 3m verification (2026-12-04)
+
+| Contract | Evidence |
+|---|---|
+| AM-1, AM-2, AM-3 rules | `AppMoveMachineTests` |
+| AM-1, AM-2 on a real `Note`: a drag goes on in the next document, drawn at the pointer, dropped into a container there; AM-3 cancel and switch | `NoteMoveControllerTests` (window events, macOS) |
+| AM-4 macOS | `NoteMoveControllerTests.goesOn`, `NoteDocumentIntegrationTests` |
+| Mutants: the pointer moves the app's move, its release ends it, an unmoved end reports nothing, a second begin answers true — all rejected | |
+| Earlier behavior | `swift test` (macOS): 342 + 29 + 7 tests pass; iPad simulator: 205 + 32 + 7 tests pass |
+
+On the iPad simulator an app that switches documents during a touch (there and back to the
+first) got one edit, the app's. Not verified: AM-4 on iOS by an automated test or with the fix
+taken out; real fingers on an iPad.

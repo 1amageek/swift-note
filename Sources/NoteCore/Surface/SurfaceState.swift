@@ -433,6 +433,10 @@ final class SurfaceState<ID: Hashable & Sendable> {
         connectTarget: (NoteEndpoint<ID>, CGPoint) -> InteractionMachine<ID>.ConnectTarget?
     ) {
         machine.move(to: point, contents: contents, connectTarget: connectTarget)
+        recordPointer(point)
+    }
+
+    private func recordPointer(_ point: CGPoint) {
         let now = ContinuousClock.now
         pointerTrail.removeAll { now - $0.time > .milliseconds(200) }
         pointerTrail.append((point, now))
@@ -497,10 +501,40 @@ final class SurfaceState<ID: Hashable & Sendable> {
         apply(machine.cancel())
     }
 
-    /// Cancels an interaction the pointer started; the app's draft is not the pointer's
-    /// (Stage 3e CN-3).
+    // MARK: - App-driven moves (Stage 3m)
+
+    func beginMove(
+        _ start: [(id: ID, frame: CGRect)], at point: CGPoint,
+        hierarchy: InteractionMachine<ID>.Hierarchy, snap: InteractionMachine<ID>.Snap?, routes: [InteractionMachine<ID>.Route]
+    ) -> Bool {
+        guard !isReadOnly, machine.mode == .idle else { return false }
+        apply(machine.beginMove(start, at: point, editing: editing, hierarchy: hierarchy, snap: snap, routes: routes))
+        pointerTrail = []
+        return machine.isAppMove
+    }
+
+    func moveMove(to point: CGPoint) -> Bool {
+        guard machine.moveMove(to: point) else { return false }
+        recordPointer(point)
+        return true
+    }
+
+    func endMove(dropTarget: ((ID, CGRect) -> InteractionMachine<ID>.DropTarget)?) -> Bool {
+        guard let effects = machine.endMove(dropTarget: dropTarget) else { return false }
+        apply(effects)
+        return true
+    }
+
+    func cancelMove() -> Bool {
+        guard machine.isAppMove else { return false }
+        cancelInteraction()
+        return true
+    }
+
+    /// Cancels an interaction the pointer started; the app's draft or move is not the
+    /// pointer's (Stage 3e CN-3, Stage 3m AM-1).
     func cancelPointerInteraction() {
-        guard !machine.isAppConnection else { return }
+        guard !machine.isAppDriven else { return }
         cancelInteraction()
     }
 

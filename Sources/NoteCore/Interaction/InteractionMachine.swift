@@ -8,6 +8,10 @@ import CoreGraphics
 /// app state itself; the caller passes the current selection and frames.
 struct InteractionMachine<ID: Hashable & Sendable> {
 
+    /// Who drives a draft (Stage 3e CN-3) or a move (Stage 3m AM-1): only its owner moves
+    /// and ends it.
+    enum Owner: Equatable { case pointer, app }
+
     struct Drag: Equatable {
         /// Moving contents with their frames at the press, in data order.
         let start: [(id: ID, frame: CGRect)]
@@ -20,12 +24,18 @@ struct InteractionMachine<ID: Hashable & Sendable> {
         var hierarchy = Hierarchy()
         /// SN-1: the grid and the pressed content's frame origin at the press.
         var snap: Snap?
+        var owner: Owner = .pointer
+
+        mutating func move(to point: CGPoint) {
+            let raw = CGSize(width: point.x - origin.x, height: point.y - origin.y)
+            translation = snap?.snapped(raw) ?? raw
+        }
 
         static func == (lhs: Drag, rhs: Drag) -> Bool {
             lhs.origin == rhs.origin && lhs.translation == rhs.translation
                 && lhs.start.map(\.id) == rhs.start.map(\.id)
                 && lhs.start.map(\.frame) == rhs.start.map(\.frame)
-                && lhs.routes == rhs.routes && lhs.hierarchy == rhs.hierarchy && lhs.snap == rhs.snap
+                && lhs.routes == rhs.routes && lhs.hierarchy == rhs.hierarchy && lhs.snap == rhs.snap && lhs.owner == rhs.owner
         }
     }
 
@@ -105,9 +115,6 @@ struct InteractionMachine<ID: Hashable & Sendable> {
     }
 
     struct Connect: Equatable {
-        /// Who drives the draft (Stage 3e CN-3): only its owner moves and ends it.
-        enum Owner: Equatable { case pointer, app }
-
         let source: NoteEndpoint<ID>
         var owner: Owner = .pointer
         var current: CGPoint
@@ -302,6 +309,45 @@ struct InteractionMachine<ID: Hashable & Sendable> {
         return Self.finish(connect, isPresent: isPresent)
     }
 
+    /// The app begins moving contents (Stage 3m AM-1): only when no interaction is active.
+    /// The move follows and ends only through the app's calls; the selection stays.
+    mutating func beginMove(
+        _ start: [(id: ID, frame: CGRect)], at point: CGPoint, editing: ID?,
+        hierarchy: Hierarchy, snap: Snap?, routes: [Route]
+    ) -> [Effect] {
+        guard mode == .idle, !start.isEmpty, !start.contains(where: { $0.id == editing }) else { return [] }
+        mode = .drag(Drag(
+            start: start, origin: point, translation: .zero, routes: routes.filter { !$0.joints.isEmpty },
+            hierarchy: hierarchy, snap: snap, owner: .app
+        ))
+        return Self.endEditing(editing) + [.event(.began(.drag(Set(start.map(\.id)))))]
+    }
+
+    /// The app moves what it moves (AM-1). False when it moves nothing.
+    mutating func moveMove(to point: CGPoint) -> Bool {
+        guard case .drag(var drag) = mode, drag.owner == .app else { return false }
+        drag.move(to: point)
+        mode = .drag(drag)
+        return true
+    }
+
+    /// The app ends its move like a release, also one that did not move (AM-2). Nil when it
+    /// moves nothing.
+    mutating func endMove(dropTarget: ((ID, CGRect) -> DropTarget)?) -> [Effect]? {
+        guard case .drag(let drag) = mode, drag.owner == .app else { return nil }
+        mode = .idle
+        return Self.finish(drag, dropTarget: dropTarget)
+    }
+
+    /// Whether the app moves contents (AM-1).
+    var isAppMove: Bool {
+        if case .drag(let drag) = mode { return drag.owner == .app }
+        return false
+    }
+
+    /// Whether the app, not the pointer, drives the interaction.
+    var isAppDriven: Bool { isAppConnection || isAppMove }
+
     /// Whether an app-driven draft is active (CN-3).
     var isAppConnection: Bool {
         if case .connect(let connect) = mode { return connect.owner == .app }
@@ -391,7 +437,7 @@ struct InteractionMachine<ID: Hashable & Sendable> {
             if kept.isEmpty { return cancel() }
             // Routes follow only while both of their ends are still dragged (J-5).
             let routes = drag.routes.filter { !$0.ends.contains(editing) }
-            mode = .drag(Drag(start: kept, origin: drag.origin, translation: drag.translation, routes: routes))
+            mode = .drag(Drag(start: kept, origin: drag.origin, translation: drag.translation, routes: routes, owner: drag.owner))
             return []
         case .resize(let resize):
             return resize.id == editing ? cancel() : []
@@ -429,8 +475,9 @@ struct InteractionMachine<ID: Hashable & Sendable> {
             connect.accepted = found?.accepted ?? false
             mode = .connect(connect)
         case .drag(var drag):
-            let raw = CGSize(width: point.x - drag.origin.x, height: point.y - drag.origin.y)
-            drag.translation = drag.snap?.snapped(raw) ?? raw
+            // AM-1: the pointer does not move what the app moves.
+            guard drag.owner == .pointer else { return }
+            drag.move(to: point)
             mode = .drag(drag)
         case .resize(var resize):
             let translation = CGSize(width: point.x - resize.origin.x, height: point.y - resize.origin.y)
@@ -449,43 +496,49 @@ struct InteractionMachine<ID: Hashable & Sendable> {
         var slot: String?
     }
 
+    /// The end of a move: an edit for a pointer's move that moved, and for every move of the
+    /// app (AM-2: it may have put the contents where they are for it).
+    private static func finish(_ drag: Drag, dropTarget: ((ID, CGRect) -> DropTarget)?) -> [Effect] {
+        let kind = NoteInteractionEvent<ID>.Kind.drag(Set(drag.start.map(\.id)))
+        guard drag.translation != .zero || drag.owner == .app else { return [.event(.ended(kind, committed: true))] }
+        let changes = drag.start.map { entry in
+            NoteFrameChange(
+                id: entry.id,
+                before: entry.frame,
+                after: entry.frame.offsetBy(dx: drag.translation.width, dy: drag.translation.height)
+            )
+        }
+        let routes = drag.routes.map { route in
+            NoteRouteChange(id: route.id, before: route.joints, after: route.joints.map { $0.translated(by: drag.translation) })
+        }
+        var parents: [NoteParentChange<ID>] = []
+        if let dropTarget {
+            let after = Dictionary(changes.map { ($0.id, $0.after) }, uniquingKeysWith: { first, _ in first })
+            for root in drag.hierarchy.roots {
+                guard let frame = after[root] else { continue }
+                let target = dropTarget(root, frame)
+                let before = drag.hierarchy.parents[root]
+                if target.parent != before || target.slot != nil {
+                    parents.append(NoteParentChange(id: root, before: before, after: target.parent, slot: target.slot))
+                }
+            }
+        }
+        return [.edit(.move(changes, routes: routes, parents: parents)), .event(.ended(kind, committed: true))]
+    }
+
     /// Pointer released: commits the interaction.
     ///
     /// - Parameter dropTarget: where a moved root lands at its frame after the move (G-3,
     ///   Stage 3k S-4); without it no parent changes.
     mutating func release(selection: Set<ID>, isPresent: (ID) -> Bool, dropTarget: ((ID, CGRect) -> DropTarget)? = nil) -> [Effect] {
-        // CN-3: a pointer release does not end the app's draft.
-        if isAppConnection { return [] }
+        // CN-3, AM-1: a pointer release does not end what the app drives.
+        if isAppDriven { return [] }
         defer { mode = .idle }
         switch mode {
         case .idle:
             return []
         case .drag(let drag):
-            let kind = NoteInteractionEvent<ID>.Kind.drag(Set(drag.start.map(\.id)))
-            guard drag.translation != .zero else { return [.event(.ended(kind, committed: true))] }
-            let changes = drag.start.map { entry in
-                NoteFrameChange(
-                    id: entry.id,
-                    before: entry.frame,
-                    after: entry.frame.offsetBy(dx: drag.translation.width, dy: drag.translation.height)
-                )
-            }
-            let routes = drag.routes.map { route in
-                NoteRouteChange(id: route.id, before: route.joints, after: route.joints.map { $0.translated(by: drag.translation) })
-            }
-            var parents: [NoteParentChange<ID>] = []
-            if let dropTarget {
-                let after = Dictionary(changes.map { ($0.id, $0.after) }, uniquingKeysWith: { first, _ in first })
-                for root in drag.hierarchy.roots {
-                    guard let frame = after[root] else { continue }
-                    let target = dropTarget(root, frame)
-                    let before = drag.hierarchy.parents[root]
-                    if target.parent != before || target.slot != nil {
-                        parents.append(NoteParentChange(id: root, before: before, after: target.parent, slot: target.slot))
-                    }
-                }
-            }
-            return [.edit(.move(changes, routes: routes, parents: parents)), .event(.ended(kind, committed: true))]
+            return Self.finish(drag, dropTarget: dropTarget)
         case .joint(let joint):
             let kind = NoteInteractionEvent<ID>.Kind.reroute(joint.id)
             // A connector that is gone gets no edit (J-4).
@@ -549,7 +602,7 @@ struct InteractionMachine<ID: Hashable & Sendable> {
                 route.ends.allSatisfy(keptIDs.contains) && joints(route.id) == route.joints
             }
             if kept.count != drag.start.count || routes.count != drag.routes.count {
-                mode = .drag(Drag(start: kept, origin: drag.origin, translation: drag.translation, routes: routes))
+                mode = .drag(Drag(start: kept, origin: drag.origin, translation: drag.translation, routes: routes, owner: drag.owner))
             }
             return []
         case .resize(let resize):

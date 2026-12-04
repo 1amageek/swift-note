@@ -38,6 +38,7 @@ public struct Note<ID: Hashable & Sendable, Contents: NoteContent>: View where C
     private var inputExtensions: [any NoteInputExtension] = []
     private var viewportController: NoteViewportController<ID>?
     private var connectionController: NoteConnectionController<ID>?
+    private var moveController: NoteMoveController<ID>?
     private var rejectionHandler: ((NoteConnection<ID>) -> Void)?
     private var document: AnyHashable?
     private var affordances: ((NoteAffordanceContext<ID>) -> AnyView)?
@@ -70,7 +71,7 @@ public struct Note<ID: Hashable & Sendable, Contents: NoteContent>: View where C
         // Stage 3f D-2: the note's state lives per document. Another document gets fresh
         // state; the previous surface shuts down (its interaction and viewport motion end
         // without an edit or a binding write).
-        NoteStateHost(note: self).id(document)
+        NoteDocumentHost(note: self, document: document)
     }
 
     /// The note for one document's state. Runs only when the app's inputs change;
@@ -112,6 +113,10 @@ public struct Note<ID: Hashable & Sendable, Contents: NoteContent>: View where C
             state: state,
             targeting: ConnectionTargeting(index: index, sources: sources, ports: state.ports, rule: connectionRule, handleSize: configuration.handleSize),
             isPresent: { [index] id in index.positionByID[id] != nil }
+        )
+        moveController?.attach(
+            state: state, index: index, connectors: connectorIndex,
+            dropping: DropTargeting(index: index, sources: sources, slots: state.slots), grid: configuration.snapGrid
         )
         state.rejectionHandler = rejectionHandler
         state.selectionBinding = selection
@@ -324,6 +329,13 @@ public struct Note<ID: Hashable & Sendable, Contents: NoteContent>: View where C
         return copy
     }
 
+    /// Attaches a controller that moves contents as the pointer would (Stage 3m).
+    public func noteMoveController(_ controller: NoteMoveController<ID>) -> Note {
+        var copy = self
+        copy.moveController = controller
+        return copy
+    }
+
     /// Reports a connection the rule refused when a draft ended over it (Stage 3e CN-4,
     /// package F-2). Nothing is written; the app may explain why.
     public func onNoteConnectionRejected(_ handler: @escaping (NoteConnection<ID>) -> Void) -> Note {
@@ -501,10 +513,36 @@ public struct Note<ID: Hashable & Sendable, Contents: NoteContent>: View where C
     }
 }
 
-/// Holds one document's note state (Stage 3f D-2); `Note` gives it a new identity per
-/// document.
+/// Gives each document its own note state (Stage 3f D-2), and ends the previous one's
+/// interaction at the switch: on iOS a view that a touch is on stays until the touch ends,
+/// and its release would edit a document no longer shown (Stage 3m AM-4).
+private struct NoteDocumentHost<ID: Hashable & Sendable, Contents: NoteContent>: View where Contents.ID == ID {
+    let note: Note<ID, Contents>
+    let document: AnyHashable?
+    @State private var shown = NoteShownState<ID>()
+
+    var body: some View {
+        NoteStateHost(note: note, shown: shown).id(document)
+    }
+}
+
+/// The state of the document a note shows.
+@MainActor
+private final class NoteShownState<ID: Hashable & Sendable> {
+    private weak var state: SurfaceState<ID>?
+
+    func show(_ state: SurfaceState<ID>) {
+        guard self.state !== state else { return }
+        self.state?.shutdown()
+        self.state = state
+    }
+}
+
+/// Holds one document's note state (Stage 3f D-2); `NoteDocumentHost` gives it a new identity
+/// per document.
 private struct NoteStateHost<ID: Hashable & Sendable, Contents: NoteContent>: View where Contents.ID == ID {
     let note: Note<ID, Contents>
+    let shown: NoteShownState<ID>
 
     @State private var index = ContentIndex<ID>(cellSize: NoteConfiguration().gridCellSize)
     @State private var residency = Residency<ID>()
@@ -513,5 +551,6 @@ private struct NoteStateHost<ID: Hashable & Sendable, Contents: NoteContent>: Vi
 
     var body: some View {
         note.content(index: index, residency: residency, state: state, connectorIndex: connectorIndex)
+            .onAppear { shown.show(state) }
     }
 }
