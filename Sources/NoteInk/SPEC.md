@@ -297,7 +297,7 @@ tiles hold 120 Hz at zoom 1 and 0.25; a dense 512 pt tile rasterizes in 5–9 ms
 | O-INK-7 | Layer order: ink below contents or above | Both, as an app choice per layer |
 | O-INK-8 | macOS mouse and trackpad drawing | **Implemented (2026-11-28):** `InkLayer.allowsPointerDrawing` (the app's drawing mode); a capture view in the surface host answers the window's hit test for presses ink takes, so the surface never sees them; scrolls pass to the host; tablet pressure and rotation are read, a mouse has none |
 | O-INK-9 | Lasso selection, ruler, shape recognition | No current consumer; later |
-| O-INK-11 | The Mac pointer capture view is an AppKit subview of the surface's `NSHostingView` and is found by the window's hit test only if the hosting view consults its AppKit subviews | Probe (2026-11-28, macOS 27.2.1, same test host): built with Xcode's toolchain (Swift 6.4.2) the hosting view returns the subview; built with the open-source Swift 6.4.3 toolchain (`TOOLCHAINS` in the shell) it returns itself and never asks, so pointer drawing and `InkPointerTests` (and a LiveNode window test) fail. Apps are built with Xcode's toolchain; a capture that does not depend on this (the surface host consulting extension views first) is open |
+| O-INK-11 | The Mac pointer capture view was an AppKit subview of the surface's `NSHostingView` and was found by the window's hit test only if the hosting view consulted its AppKit subviews | **Resolved (2026-12-07):** the surface host is a container holding the `NSHostingView`, the overlay and the extension views as siblings (NoteCore N-INPUT-1); AppKit's own hit test asks the capture view before the surface, so drawing no longer depends on how the hosting view treats AppKit subviews (checked with Xcode's toolchain; the open-source toolchain run was not repeated). Before: (2026-11-28, macOS 27.2.1) built with Xcode's toolchain the hosting view returned the subview, built with the open-source Swift 6.4.3 toolchain it returned itself, and on macOS 27 SwiftUI reports adding a subview to an `NSHostingView` as unsupported |
 | O-INK-10 | PencilKit's exact `bitmap` versus `fixedWidthBitmap` behavior | Undocumented (E-ERASE); Ink's rule is I-E-7. Revisit if an Apple statement or an on-device PencilKit comparison shows another rule |
 
 ## 11. Implementation and verification (2026-11-28)
@@ -344,7 +344,7 @@ Not done or not verified:
   finger drawing (`InkLab`: pixel cut, fixed-width cut, stroke erase, undo). The tilt of
   `bitmap` (I-E-7) needs a real Pencil. The Mac pointer erasers (stroke, pixel, fixed
   width) pass `InkPointerTests` with real window events when built with Xcode's
-  toolchain (`env -u TOOLCHAINS swift test`); see O-INK-11 for the open-source toolchain.
+  toolchain (`env -u TOOLCHAINS swift test`); O-INK-11 (resolved) removed the dependence on it.
 - `UIUpdateLink` low-latency dispatch (I-NF-2) is not used: whether it helps is decided
   by the iPad latency measurement.
 

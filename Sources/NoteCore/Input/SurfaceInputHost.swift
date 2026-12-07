@@ -44,13 +44,14 @@ struct SurfaceInputHost<Content: View>: NSViewRepresentable {
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
-    func makeNSView(context: Context) -> SurfaceHostingView<Content> {
-        let view = SurfaceHostingView(rootView: content)
-        view.onPan = onPan
-        view.onZoom = onZoom
-        view.onDelete = onDelete
-        view.onPress = onPress
-        view.onEscape = onEscape
+    func makeNSView(context: Context) -> SurfaceContainerView<Content> {
+        let view = SurfaceContainerView(rootView: content)
+        let hosting = view.hosting
+        hosting.onPan = onPan
+        hosting.onZoom = onZoom
+        hosting.onDelete = onDelete
+        hosting.onPress = onPress
+        hosting.onEscape = onEscape
         let host = NoteInputHost(
             view: view, overlayView: view.overlayView, viewport: viewport, hitTest: hitTest, claimChanged: claimChanged
         )
@@ -60,18 +61,19 @@ struct SurfaceInputHost<Content: View>: NSViewRepresentable {
         return view
     }
 
-    func updateNSView(_ nsView: SurfaceHostingView<Content>, context: Context) {
-        nsView.onPan = onPan
-        nsView.onZoom = onZoom
-        nsView.onDelete = onDelete
-        nsView.onPress = onPress
-        nsView.onEscape = onEscape
-        nsView.rootView = content
-        nsView.setEditing(isEditing)
+    func updateNSView(_ nsView: SurfaceContainerView<Content>, context: Context) {
+        let hosting = nsView.hosting
+        hosting.onPan = onPan
+        hosting.onZoom = onZoom
+        hosting.onDelete = onDelete
+        hosting.onPress = onPress
+        hosting.onEscape = onEscape
+        hosting.rootView = content
+        hosting.setEditing(isEditing)
         context.coordinator.installer?.update(inputExtensions)
     }
 
-    static func dismantleNSView(_ nsView: SurfaceHostingView<Content>, coordinator: Coordinator) {
+    static func dismantleNSView(_ nsView: SurfaceContainerView<Content>, coordinator: Coordinator) {
         coordinator.installer?.uninstallAll()
     }
 }

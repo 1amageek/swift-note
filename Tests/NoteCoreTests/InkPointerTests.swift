@@ -106,6 +106,31 @@ extension WindowHostedTests {
             }
         }
 
+        @Test("The capture view and the overlay sit beside the surface's NSHostingView, not inside it (N-INPUT-1)", .timeLimit(.minutes(1)))
+        func outsideHostingView() async throws {
+            let board = Board()
+            let ink = InkLayer()
+            ink.allowsPointerDrawing = true
+            let window = Self.makeWindow(board, ink: ink)
+            defer { window.close() }
+            await InkIntegrationTests.settle(.milliseconds(300), in: window)
+            let host = try #require(ink.host)
+            let capture = try #require(ink.platform?.capture)
+            #expect(!Self.isHostingView(host.view), "the host view is the surface's container")
+            for view in [capture, host.overlayView] {
+                let parent = try #require(view.superview)
+                #expect(parent === host.view && !Self.isHostingView(parent), "\(type(of: view)) is in \(type(of: parent))")
+            }
+            let hosting = host.view.subviews.filter(Self.isHostingView)
+            #expect(hosting.count == 1 && host.view.subviews.first === hosting.first, "the surface is below the overlay and the extension views")
+        }
+
+        /// Whether the view is an NSHostingView (SwiftUI owns its subviews).
+        static func isHostingView(_ view: NSView) -> Bool {
+            sequence(first: type(of: view) as AnyClass, next: { class_getSuperclass($0) })
+                .contains { NSStringFromClass($0).contains("NSHostingView") }
+        }
+
         @Test("While pointer drawing is on, scrolling still pans the surface", .timeLimit(.minutes(1)))
         func scrollPans() async {
             let board = Board()

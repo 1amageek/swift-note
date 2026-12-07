@@ -1104,6 +1104,13 @@ module may use; none mentions ink. API: `NoteLayer` / `NoteLayerContext` /
   viewport (world ↔ screen) synchronously at event time, the hit test and the claims;
   on macOS the host view and a flipped overlay view (taking no clicks) are given too. Extensions are installed once per host and
   uninstalled when no longer given or when the host goes away (their claims end).
+  On macOS the host view is a flipped container, as on iOS: the surface's
+  `NSHostingView` is its first subview, the overlay above it, and views an extension
+  adds go above both. SwiftUI owns the subviews of an `NSHostingView` (adding one there
+  is unsupported and its hit test need not consult them), so nothing is added to it.
+  The window's hit test asks the extension views first (topmost first), then the
+  surface. A scroll or magnify that an extension view passes up reaches the container,
+  which pans or zooms the surface as if it had landed there.
 - N-INPUT-2: Claims. While an input extension reports a claim for a touch type (for
   example Pencil during a stroke, and fingers as palms), NoteCore starts no
   interaction from such touches and cancels its running interaction silently

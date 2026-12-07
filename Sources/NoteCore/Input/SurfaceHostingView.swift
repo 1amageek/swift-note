@@ -2,7 +2,10 @@
 import AppKit
 import SwiftUI
 
-/// macOS hosting view that turns scroll-wheel and magnify events into viewport input.
+/// macOS hosting view of the surface's SwiftUI content: turns scroll-wheel and magnify
+/// events into viewport input and takes keyboard focus. It lives in a
+/// `SurfaceContainerView`, which holds the AppKit views of input extensions beside it:
+/// SwiftUI owns this view's subviews, so nothing else is added here (N-INPUT-1).
 final class SurfaceHostingView<Content: View>: NSHostingView<Content> {
 
     var onPan: (@MainActor (CGSize) -> Void)?
@@ -16,15 +19,6 @@ final class SurfaceHostingView<Content: View>: NSHostingView<Content> {
     var onPress: (@MainActor (Int, CGPoint, Bool) -> Void)?
 
     override var acceptsFirstResponder: Bool { true }
-
-    /// Screen-space drawing of input extensions above the surface (N-INPUT-1): flipped
-    /// like the surface, taking no clicks.
-    private(set) lazy var overlayView: NSView = {
-        let view = SurfaceOverlayView(frame: bounds)
-        view.autoresizingMask = [.width, .height]
-        addSubview(view)
-        return view
-    }()
 
     /// A click on the surface (not on the live editor, which is a subview and receives
     /// its own clicks) gives the surface keyboard focus, so Delete reaches it.
@@ -94,24 +88,30 @@ final class SurfaceHostingView<Content: View>: NSHostingView<Content> {
     }
 
     override func scrollWheel(with event: NSEvent) {
-        guard let onPan else {
-            super.scrollWheel(with: event)
-            return
-        }
-        // Line-based wheels report small deltas (lines); scale them to points.
-        let scale: CGFloat = event.hasPreciseScrollingDeltas ? 1 : 10
-        let delta = CGSize(width: event.scrollingDeltaX * scale, height: event.scrollingDeltaY * scale)
-        onPan(delta)
+        if !pan(with: event) { super.scrollWheel(with: event) }
     }
 
     override func magnify(with event: NSEvent) {
-        guard let onZoom else {
-            super.magnify(with: event)
-            return
-        }
+        if !zoom(with: event) { super.magnify(with: event) }
+    }
+
+    /// Pans by a scroll-wheel event; false when no pan handler is set. Also called by the
+    /// container for a scroll an extension view passed up.
+    func pan(with event: NSEvent) -> Bool {
+        guard let onPan else { return false }
+        // Line-based wheels report small deltas (lines); scale them to points.
+        let scale: CGFloat = event.hasPreciseScrollingDeltas ? 1 : 10
+        onPan(CGSize(width: event.scrollingDeltaX * scale, height: event.scrollingDeltaY * scale))
+        return true
+    }
+
+    /// Zooms by a magnify event at its location; false when no zoom handler is set.
+    func zoom(with event: NSEvent) -> Bool {
+        guard let onZoom else { return false }
         let location = convert(event.locationInWindow, from: nil)
         let anchor = CGPoint(x: location.x, y: isFlipped ? location.y : bounds.height - location.y)
         onZoom(1 + event.magnification, anchor)
+        return true
     }
 }
 /// The overlay of input extensions: top-left origin like the surface, transparent to
