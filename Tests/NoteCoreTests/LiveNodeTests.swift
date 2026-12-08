@@ -31,23 +31,26 @@ struct LiveNodeTests {
                 for policy in [NoteLiveMountPolicy.onInteraction, .persistent] {
                     for editing in [false, true] {
                         for keep in [false, true] {
+                          for input in [false, true] {
                             for latched in [false, true] {
                                 for panning in [false, true] {
                                   for sharp in [false, true] {
                                     let p = LivePresentation.resolve(registered: registered, hasPoster: hasPoster, policy: policy,
-                                                                     editing: editing, keep: keep, latched: latched, panning: panning,
+                                                                     editing: editing, keep: keep, input: input, latched: latched, panning: panning,
                                                                      sharp: sharp)
                                     #expect(!(registered && p.owner == .canvas && !panning) || sharp || !hasPoster,
                                             "a still viewport shows only a sharp poster (L-7)")
                                     #expect(!(registered && panning && !editing && hasPoster) || p.owner == .canvas,
                                             "a moving viewport keeps the poster it has (L-7)")
                                     #expect(!p.isVisible || p.isMounted)
-                                    #expect(!p.takesInput || (p.isVisible && editing))
+                                    #expect(!p.takesInput || (p.isVisible && (editing || input)), "the live condition alone gives no input")
+                                    #expect(!(registered && input && !panning) || p.takesInput, "the app's input condition takes input while the viewport is still")
                                     #expect(!(registered && p.owner == .canvas) || hasPoster, "Canvas draws only a poster")
                                     #expect(!(registered && editing) || p.isVisible, "an edited content stays live")
                                     #expect(!(registered && latched && !panning) || p.isVisible, "the handoff holds the overlay")
                                     #expect(registered || (!p.isMounted && p.owner == .canvas))
                                   }
+                          }
                                 }
                             }
                         }

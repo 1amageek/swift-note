@@ -22,6 +22,7 @@ where Data.Element: Identifiable, Data.Element.ID: Sendable {
     var connectionStart: NoteConnectionArea = .ports
     var connectionTarget: NoteConnectionArea = .content
     var isKeptLive: (Data.Element) -> Bool = { _ in false }
+    var takesLiveInput: (Data.Element) -> Bool = { _ in false }
     var takesPencil: (Data.Element) -> Bool = { _ in false }
     var rotation: KeyPath<Data.Element, Angle>?
     var parent: KeyPath<Data.Element, ID?>?
@@ -101,6 +102,16 @@ where Data.Element: Identifiable, Data.Element.ID: Sendable {
     public func live(_ condition: @escaping (Data.Element) -> Bool) -> NoteContents {
         var copy = self
         copy.isKeptLive = condition
+        return copy
+    }
+
+    /// Keeps a content's `LiveNode` live and lets its real view take input while the
+    /// condition holds, without editing it: the user operates the view itself, for example a
+    /// video player's own controls. Presses on it reach the view, not the note (they select,
+    /// move and tap nothing); its drag region (`noteDragRegion()`) moves it (SPEC, Stage 2j).
+    public func liveInput(_ condition: @escaping (Data.Element) -> Bool) -> NoteContents {
+        var copy = self
+        copy.takesLiveInput = condition
         return copy
     }
 

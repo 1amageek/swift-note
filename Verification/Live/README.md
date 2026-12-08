@@ -89,3 +89,23 @@ The earlier mutants were checked again on this model; "unregistering keeps a pos
 before the interaction" (poster and staleness kept) is still rejected by
 `CanvasHasPoster`. Keeping the poster while clearing its staleness is a different change
 that the model does not reject, since it then counts the poster as fresh.
+
+## Result with the app's input condition (2026-12-08)
+
+`input` (the app's `liveInput` condition, for example a playing video whose own controls are
+used) is a third intent beside `editing` and `keep`: while it holds the content is live and
+its row takes input. `Hittable` is `Visible /\ (editing \/ input)`; the new invariant
+`AppInputHittable` says a content under the input condition takes input whenever the
+viewport is still, and `RowConsistent` that the live condition alone gives none.
+
+```
+Model checking completed. No error has been found.
+44330 states generated, 2504 distinct states found, 0 states left on queue.
+```
+
+| Mutant | Result |
+|---|---|
+| The input condition is not an intent (the content is not kept live by it) | `HandoffAttempted` violated |
+| The row ignores the input condition (input only while edited, as before) | `AppInputHittable` violated |
+| The live condition alone gives input | `RowConsistent` violated |
+| A content under the input condition stays live while the viewport moves | `MovingKeepsCanvas` violated |

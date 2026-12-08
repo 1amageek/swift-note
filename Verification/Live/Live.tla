@@ -3,7 +3,9 @@
  LiveNode presentation and interaction-end handoff of one content (NoteCore SPEC,
  Stage 2j), written from the contract independently of the Swift code.
 
- The app owns `editing` and `keep` (its live condition); the user owns panning and
+ The app owns `editing`, `keep` (its live condition) and `input` (its input condition,
+ 2026-12-08: while it holds the content is live and its row takes input, for example a
+ playing video whose own controls are used); the user owns panning and
  scrolling (`resident`). Registration is not an input: it follows the two views of
  the content, its Canvas view (`rast`, shown while resident and drawn by the Canvas)
  and its overlay row (`liveReg`, shown while the row exists). Views appear and
@@ -23,17 +25,17 @@ EXTENDS Naturals
 
 CONSTANTS Policies   \* {"interaction", "persistent"}
 
-VARIABLES resident, rast, liveReg, policy, poster, stale, editing, keep, panning,
+VARIABLES resident, rast, liveReg, policy, poster, stale, editing, keep, input, input, panning,
           latch, capturing, failed, sharp, loading, posterLoading, refused, owed
 
-vars == <<resident, rast, liveReg, policy, poster, stale, editing, keep, panning,
+vars == <<resident, rast, liveReg, policy, poster, stale, editing, keep, input, input, panning,
           latch, capturing, failed, sharp, loading, posterLoading, refused, owed>>
 
 
 \* Steps that do not touch the loading state.
 KeepLoading == UNCHANGED <<loading, posterLoading, refused>>
 
-Intent == editing \/ keep
+Intent == editing \/ keep \/ input
 registered == rast \/ liveReg
 
 \* The presentation of the contract's table, checked in order.
@@ -46,7 +48,7 @@ Owner ==
 
 Visible == Owner = "overlay"
 Mounted == registered /\ (Visible \/ policy = "persistent")
-Hittable == Visible /\ editing
+Hittable == Visible /\ (editing \/ input)
 
 \* L-1a: a row exists for the edited content, and for a mounted content only while it
 \* is resident. The row's own registration (inside `Mounted`) never keeps it alone.
@@ -63,6 +65,7 @@ Init ==
     /\ stale = FALSE
     /\ editing = FALSE
     /\ keep = FALSE
+    /\ input = FALSE
     /\ panning = FALSE
     /\ latch = FALSE
     /\ capturing = FALSE
@@ -74,14 +77,15 @@ Init ==
     /\ owed = FALSE
 
 \* Intent edges drive the coordinator.
-SetIntent(e, k) ==
-    /\ (e # editing \/ k # keep)
+SetIntent(e, k, i) ==
+    /\ (e # editing \/ k # keep \/ i # input)
     /\ editing' = e
     /\ keep' = k
+    /\ input' = i
     /\ UNCHANGED <<resident, rast, liveReg, policy, panning, sharp, loading, posterLoading>>
     /\ refused' = FALSE
     /\ LET was == Intent
-           now == e \/ k
+           now == e \/ k \/ i
        IN IF ~was /\ now
           THEN \* rising edge: cancel any capture, latch the live view; it may now change
                \* (only a registered content has a live view to interact with)
@@ -107,13 +111,13 @@ CaptureSucceeds ==
     /\ latch' = FALSE
     /\ capturing' = FALSE
     /\ failed' = FALSE
-    /\ UNCHANGED <<resident, rast, liveReg, policy, editing, keep, panning>>
+    /\ UNCHANGED <<resident, rast, liveReg, policy, editing, keep, input, panning>>
 
 CaptureFails ==
     /\ capturing /\ ~refused
     /\ capturing' = FALSE
     /\ failed' = TRUE
-    /\ UNCHANGED <<resident, rast, liveReg, policy, poster, stale, editing, keep, panning, latch, sharp>>
+    /\ UNCHANGED <<resident, rast, liveReg, policy, poster, stale, editing, keep, input, panning, latch, sharp>>
     /\ UNCHANGED <<loading, posterLoading>> /\ refused' = FALSE
 
 \* D-4: inside a running capture, the store refuses the poster while the content is
@@ -123,7 +127,7 @@ RefuseStore_ == capturing /\ loading /\ ~refused /\ refused'
 RefuseStore ==
     /\ capturing /\ loading /\ ~refused
     /\ refused' = TRUE
-    /\ UNCHANGED <<resident, rast, liveReg, policy, poster, stale, editing, keep, panning, latch, sharp, loading, posterLoading, capturing, failed>>
+    /\ UNCHANGED <<resident, rast, liveReg, policy, poster, stale, editing, keep, input, panning, latch, sharp, loading, posterLoading, capturing, failed>>
 
 Retry == latch /\ ~Intent /\ liveReg /\ registered
 
@@ -136,7 +140,7 @@ RefusedCompletes ==
        ELSE IF ~loading
        THEN /\ capturing' = FALSE /\ failed' = TRUE /\ refused' = FALSE
        ELSE /\ capturing' = FALSE /\ failed' = TRUE /\ UNCHANGED refused
-    /\ UNCHANGED <<resident, rast, liveReg, policy, poster, stale, editing, keep, panning, latch, sharp, loading, posterLoading>>
+    /\ UNCHANGED <<resident, rast, liveReg, policy, poster, stale, editing, keep, input, panning, latch, sharp, loading, posterLoading>>
 
 \* D-4: the app's data starts or finishes resolving. When it finishes, a handoff refused
 \* for it is retried at once through the mounted row's provider (a capture still running
@@ -149,7 +153,7 @@ SetLoading(l) ==
             THEN /\ capturing' = TRUE /\ failed' = FALSE /\ refused' = FALSE
             ELSE /\ refused' = FALSE /\ UNCHANGED <<capturing, failed>>
        ELSE UNCHANGED <<capturing, failed, refused>>
-    /\ UNCHANGED <<resident, rast, liveReg, policy, poster, stale, editing, keep, panning, latch, sharp, posterLoading>>
+    /\ UNCHANGED <<resident, rast, liveReg, policy, poster, stale, editing, keep, input, panning, latch, sharp, posterLoading>>
 
 \* L-3a: the mounted row registers its provider again (it appeared, or its size, scale
 \* or visibility changed): a latched content without intent captures again.
@@ -157,7 +161,7 @@ ProviderRegisters ==
     /\ liveReg /\ registered /\ latch /\ ~Intent /\ ~capturing
     /\ capturing' = TRUE
     /\ failed' = FALSE
-    /\ UNCHANGED <<resident, rast, liveReg, policy, poster, stale, editing, keep, panning, latch, sharp>>
+    /\ UNCHANGED <<resident, rast, liveReg, policy, poster, stale, editing, keep, input, panning, latch, sharp>>
     /\ UNCHANGED <<loading, posterLoading>> /\ refused' = FALSE
 
 \* L-5: the initial capture while mounted without a poster and not deferred.
@@ -166,7 +170,7 @@ InitialCapture ==
     /\ poster' = TRUE /\ posterLoading' = loading /\ UNCHANGED <<loading, refused>>
     /\ sharp' = TRUE
     /\ stale' = FALSE
-    /\ UNCHANGED <<resident, rast, liveReg, policy, editing, keep, panning, latch, capturing, failed>>
+    /\ UNCHANGED <<resident, rast, liveReg, policy, editing, keep, input, panning, latch, capturing, failed>>
 
 \* L-7: a poster that is not sharp is captured again while its row shows the live view,
 \* once the viewport stops moving.
@@ -174,25 +178,25 @@ SharpenCapture ==
     /\ registered /\ liveReg /\ poster /\ ~sharp /\ Visible /\ ~Intent /\ ~latch /\ ~panning /\ ~loading
     /\ sharp' = TRUE /\ posterLoading' = loading /\ UNCHANGED <<loading, refused>>
     /\ stale' = FALSE
-    /\ UNCHANGED <<resident, rast, liveReg, policy, poster, editing, keep, panning, latch, capturing, failed>>
+    /\ UNCHANGED <<resident, rast, liveReg, policy, poster, editing, keep, input, panning, latch, capturing, failed>>
 
 \* L-7: the viewport zooms in past the poster's scale.
 ZoomInPastPoster ==
     /\ poster /\ sharp
     /\ sharp' = FALSE
-    /\ UNCHANGED <<resident, rast, liveReg, policy, poster, stale, editing, keep, panning, latch, capturing, failed>>
+    /\ UNCHANGED <<resident, rast, liveReg, policy, poster, stale, editing, keep, input, panning, latch, capturing, failed>>
     /\ KeepLoading
 
 SetPanning(p) ==
     /\ p # panning
     /\ panning' = p
-    /\ UNCHANGED <<resident, rast, liveReg, policy, poster, stale, editing, keep, latch, capturing, failed, sharp>>
+    /\ UNCHANGED <<resident, rast, liveReg, policy, poster, stale, editing, keep, input, latch, capturing, failed, sharp>>
     /\ KeepLoading
 
 SetResident(r) ==
     /\ r # resident
     /\ resident' = r
-    /\ UNCHANGED <<rast, liveReg, policy, poster, stale, editing, keep, panning, latch, capturing, failed, sharp>>
+    /\ UNCHANGED <<rast, liveReg, policy, poster, stale, editing, keep, input, panning, latch, capturing, failed, sharp>>
     /\ KeepLoading
 
 \* L-6: a size change drops the poster.
@@ -201,7 +205,7 @@ SizeChange ==
     /\ poster' = FALSE
     /\ sharp' = TRUE
     /\ stale' = FALSE
-    /\ UNCHANGED <<resident, rast, liveReg, policy, editing, keep, panning, latch, capturing, failed>>
+    /\ UNCHANGED <<resident, rast, liveReg, policy, editing, keep, input, panning, latch, capturing, failed>>
     /\ posterLoading' = FALSE /\ UNCHANGED <<loading, refused>>
 
 \* The first registration: registering during an interaction latches (L-1).
@@ -228,14 +232,14 @@ RastAppear ==
     /\ ~rast /\ CanvasShows
     /\ rast' = TRUE
     /\ IF registered THEN UNCHANGED <<poster, stale, latch, capturing, failed, sharp, refused>> ELSE Registering
-    /\ UNCHANGED <<resident, liveReg, policy, editing, keep, panning, loading>>
+    /\ UNCHANGED <<resident, liveReg, policy, editing, keep, input, panning, loading>>
     /\ posterLoading' = (posterLoading /\ poster')
 
 RastDisappear ==
     /\ rast /\ ~CanvasShows
     /\ rast' = FALSE
     /\ IF liveReg THEN UNCHANGED <<poster, stale, latch, capturing, failed, sharp, refused>> ELSE Unregistering
-    /\ UNCHANGED <<resident, liveReg, policy, editing, keep, panning, loading>>
+    /\ UNCHANGED <<resident, liveReg, policy, editing, keep, input, panning, loading>>
     /\ posterLoading' = (posterLoading /\ poster')
 
 \* The row appears; its provider registers with it (L-3a).
@@ -250,7 +254,7 @@ LiveAppear ==
                  /\ UNCHANGED <<poster, stale, latch, sharp>>
             ELSE UNCHANGED <<poster, stale, latch, capturing, failed, sharp, refused>>
        ELSE Registering
-    /\ UNCHANGED <<resident, rast, policy, editing, keep, panning, loading>>
+    /\ UNCHANGED <<resident, rast, policy, editing, keep, input, panning, loading>>
     /\ posterLoading' = (posterLoading /\ poster')
 
 \* The row is removed. A running capture loses its provider and can only fail, unless
@@ -259,11 +263,11 @@ LiveDisappear ==
     /\ liveReg /\ ~RowExists
     /\ liveReg' = FALSE
     /\ IF rast THEN UNCHANGED <<poster, stale, latch, capturing, failed, sharp, refused>> ELSE Unregistering
-    /\ UNCHANGED <<resident, rast, policy, editing, keep, panning, loading>>
+    /\ UNCHANGED <<resident, rast, policy, editing, keep, input, panning, loading>>
     /\ posterLoading' = (posterLoading /\ poster')
 
 Next0 ==
-    \/ \E e, k \in BOOLEAN : SetIntent(e, k)
+    \/ \E e, k, i \in BOOLEAN : SetIntent(e, k, i)
     \/ CaptureSucceeds
     \/ CaptureFails
     \/ RefuseStore
@@ -298,10 +302,16 @@ Spec == Init /\ [][Next]_vars
 -----------------------------------------------------------------------------
 (* Properties of the Stage 2j contract *)
 
-\* L-2: a visible row is mounted; input only while visible and edited.
+\* L-2: a visible row is mounted; input only while visible and edited, or while the
+\* app's input condition holds. The live condition alone (`keep`) gives no input.
 RowConsistent ==
     /\ Visible => Mounted
-    /\ Hittable => (Visible /\ editing)
+    /\ Hittable => (Visible /\ (editing \/ input))
+
+\* L-2 (2026-12-08): a content under the app's input condition takes input whenever the
+\* viewport is still, so its own controls can be used without editing it.
+AppInputHittable ==
+    (registered /\ input /\ ~panning) => Hittable
 
 \* L-2: the Canvas draws a live content only from a poster, fresh unless panning.
 CanvasHasPoster ==
@@ -348,7 +358,7 @@ LoadedRetries ==
 TypeOK ==
     /\ resident \in BOOLEAN /\ rast \in BOOLEAN /\ liveReg \in BOOLEAN
     /\ poster \in BOOLEAN /\ stale \in BOOLEAN /\ failed \in BOOLEAN
-    /\ editing \in BOOLEAN /\ keep \in BOOLEAN /\ panning \in BOOLEAN
+    /\ editing \in BOOLEAN /\ keep \in BOOLEAN /\ input \in BOOLEAN /\ panning \in BOOLEAN
     /\ latch \in BOOLEAN /\ capturing \in BOOLEAN /\ policy \in Policies
     /\ sharp \in BOOLEAN
 =============================================================================

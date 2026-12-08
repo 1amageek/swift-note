@@ -18,6 +18,7 @@ class ContentSource<ID: Hashable & Sendable> {
     /// The collection's connection areas (Stage 3e CN-2).
     var connectionAreas: (start: NoteConnectionArea, target: NoteConnectionArea) { (.ports, .content) }
     func isKeptLive(at offset: Int) -> Bool { false }
+    func takesLiveInput(at offset: Int) -> Bool { false }
     /// Whether a motion also moves the element's size (Stage 3l M-3).
     func animatesSize(at offset: Int) -> Bool { false }
     /// Adds the IDs of loading contents (Stage 3f D-4); nothing when none are declared.
@@ -74,6 +75,7 @@ where Data.Element: Identifiable, Data.Element.ID: Sendable {
         (declaration.connectionStart, declaration.connectionTarget)
     }
     override func isKeptLive(at offset: Int) -> Bool { declaration.isKeptLive(element(offset)) }
+    override func takesLiveInput(at offset: Int) -> Bool { declaration.takesLiveInput(element(offset)) }
     override func animatesSize(at offset: Int) -> Bool { declaration.animatesSize(element(offset)) }
     override func collectLoading(into ids: inout Set<Data.Element.ID>) {
         guard let isLoading = declaration.isLoading else { return }

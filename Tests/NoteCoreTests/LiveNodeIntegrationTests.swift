@@ -24,6 +24,10 @@ extension WindowHostedTests {
             var items = [Item(id: "live", frame: CGRect(x: 40, y: 40, width: 160, height: 100))]
             var editing: String?
             var keep = false
+            /// The app's input condition (`liveInput`).
+            var input = false
+            /// The live view has a 20-point header marked as its drag region.
+            var dragRegion = false
             var posterRed: CGFloat = 1
             var posterDelay: Duration = .zero
             var posterPixels = 4
@@ -50,7 +54,12 @@ extension WindowHostedTests {
             let board: Board
             @Environment(\.noteLivePosterContext) private var poster
             var body: some View {
-                Color.green.opacity(0.5)
+                ZStack(alignment: .top) {
+                    Color.green.opacity(0.5)
+                    if board.dragRegion {
+                        Color.clear.frame(height: 20).contentShape(Rectangle()).noteDragRegion()
+                    }
+                }
                     .onAppear {
                         board.mounted += 1
                         let board = board
@@ -86,6 +95,7 @@ extension WindowHostedTests {
                     }
                     .editable { _ in true }
                     .live { [keep = board.keep] _ in keep }
+                    .liveInput { [input = board.input] _ in input }
                 }
                 .onNoteEdit { board.apply($0) }
                 .onNoteLiveFailure { _, failure in board.failures.append(failure) }
@@ -289,6 +299,43 @@ extension WindowHostedTests {
             NoteConnectorIntegrationTests.press(CGPoint(x: 120, y: 90), moveTo: CGPoint(x: 140, y: 110), in: window)
             NoteConnectorIntegrationTests.release(CGPoint(x: 140, y: 110), in: window)
             #expect(board.items[0].frame.origin == CGPoint(x: 60, y: 60))
+        }
+
+        @Test("The app's input condition: presses reach the live view, not the note; its drag region moves the content; without it the press is the note's (L-2, T-5)", .timeLimit(.minutes(1)))
+        func liveInput() async {
+            let board = Board()
+            board.mount = .persistent
+            board.dragRegion = true
+            let window = Self.makeWindow(board)
+            defer { window.close() }
+            await Self.settle(.seconds(2), in: window) { board.captures == 1 && Self.seen(in: window) == .red }
+            board.input = true
+            await Self.settle(.seconds(1), in: window) { Self.seen(in: window) == .live }
+            await Self.settle(.milliseconds(200), in: window)
+            #expect(Self.seen(in: window) == .live)
+            #expect(board.editing == nil, "taking input is not editing")
+
+            // A drag on the live view is the view's: the note moves nothing.
+            NoteConnectorIntegrationTests.press(CGPoint(x: 120, y: 90), moveTo: CGPoint(x: 140, y: 110), in: window)
+            NoteConnectorIntegrationTests.release(CGPoint(x: 140, y: 110), in: window)
+            await Self.settle(.milliseconds(100), in: window)
+            #expect(board.items[0].frame.origin == CGPoint(x: 40, y: 40))
+            #expect(board.edits.isEmpty)
+
+            // Its header moves it: one move edit.
+            NoteConnectorIntegrationTests.press(CGPoint(x: 120, y: 48), moveTo: CGPoint(x: 150, y: 78), in: window)
+            NoteConnectorIntegrationTests.release(CGPoint(x: 150, y: 78), in: window)
+            await Self.settle(.seconds(1), in: window) { board.items[0].frame.origin != CGPoint(x: 40, y: 40) }
+            #expect(board.items[0].frame.origin == CGPoint(x: 70, y: 70))
+            #expect(board.edits.count == 1)
+
+            // Without the condition a press is the note's again.
+            board.input = false
+            await Self.settle(.seconds(1), in: window) { Self.seen(in: window, at: CGPoint(x: 150, y: 120)) == .red }
+            NoteConnectorIntegrationTests.press(CGPoint(x: 150, y: 120), moveTo: CGPoint(x: 170, y: 140), in: window)
+            NoteConnectorIntegrationTests.release(CGPoint(x: 170, y: 140), in: window)
+            await Self.settle(.seconds(1), in: window) { board.items[0].frame.origin != CGPoint(x: 70, y: 70) }
+            #expect(board.items[0].frame.origin == CGPoint(x: 90, y: 90))
         }
 
         @Test("An interaction-end capture below the resolution is a failure: the overlay holds, the old poster never returns (L-3, L-4)", .timeLimit(.minutes(1)))

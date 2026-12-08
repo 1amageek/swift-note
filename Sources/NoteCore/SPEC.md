@@ -987,6 +987,12 @@ contents cost an image draw, so scrolling stays fast with many of them.
 - `LiveNode(mount:poster:) { live } placeholder: { … }` inside a content's view. In the
   Canvas pass it shows the poster or, without one, the placeholder; in the overlay it
   shows `live`.
+- `.liveInput { element in … }` on `NoteContents` (2026-12-08): while it holds, the
+  content is live (as with `.live`) and its row takes input without being edited, so the
+  user operates its real view (a video player's own controls, seeking). Presses on the row
+  reach the view, not the note: they select, move, tap and double tap nothing. The content
+  is moved by its drag region (T-5), which gets a handle while its row takes input; a
+  rectangle selects it as any content. The live condition alone (`.live`) gives no input.
 - L-1: A LiveNode registers its content as live (with its mount policy) through the
   environment when its view appears, in the Canvas pass or in the overlay, and
   unregisters when it has disappeared from both (counted per content; the edited
@@ -1002,18 +1008,20 @@ contents cost an image draw, so scrolling stays fast with many of them.
 
 Inputs per registered content: has a poster; whether the poster is sharp (L-7); mount
 policy; intent (the content is edited, or the app keeps it live with `.noteLive(_:)`);
-the handoff latch; whether the viewport is being panned or zoomed. Checked in order:
+the app's input condition (`.liveInput`, also an intent); the handoff latch; whether the
+viewport is being panned or zoomed. Checked in order:
 
 | # | Condition | Draws | Row mounted | Row visible | Takes input |
 |---|---|---|---|---|---|
-| 1 | no poster (warmup) | overlay | yes | yes | if edited and not panning/zooming |
+| 1 | no poster (warmup) | overlay | yes | yes | if edited or under the input condition |
 | 2 | panning or zooming, not edited | Canvas | if persistent | no | no |
-| 3 | intent, handoff latch, or a poster that is not sharp | overlay | yes | yes | if edited |
+| 3 | intent, handoff latch, or a poster that is not sharp | overlay | yes | yes | if edited or under the input condition |
 | 4 | idle | Canvas | if persistent | no | no |
 
 - L-2: Exactly one of Canvas and overlay draws a content at a time (the Canvas skips
   contents the overlay shows); a visible row is mounted; a row takes input only while
-  visible and edited; the Canvas draws a live content only from a poster, and from a
+  visible and edited or under the app's input condition (never by the live condition
+  alone), and always then while the viewport is still; the Canvas draws a live content only from a poster, and from a
   poster taken after the last interaction except while the viewport moves. An edited
   content stays mounted and visible while the viewport moves (as the text editor does).
 - Contents without a LiveNode keep the existing rule: only the edited one is mounted
@@ -1087,6 +1095,8 @@ the handoff latch; whether the viewport is being panned or zoomed. Checked in or
 | Warmup → first poster → Canvas, live view unmounted | `LiveNodeIntegrationTests.warmup` |
 | Edited live view alone (no Canvas copy), held during the capture, fresh poster after | `LiveNodeIntegrationTests.editHandoff` (both mutants rejected: Canvas copy, no hold) |
 | App live condition: shown, input passes to the note | `LiveNodeIntegrationTests.keptLive` |
+| App input condition (2026-12-08): the model with `input` (44,330 states, no violation; 4 mutants rejected, `Verification/Live/README.md`); presentation for every input combination | `Verification/Live`, `LiveNodeTests.presentationProperties` |
+| App input condition: the row takes the press (the note selects nothing, emits no tap), its drag region moves the content; without the condition the press is the note's | `LiveNodeIntegrationTests.liveInput` |
 | Capture failure reported with its stage | `LiveNodeIntegrationTests.failure` |
 
 Review fixes (2026-11-28): the review found that a mounted row kept itself registered
@@ -1458,8 +1468,8 @@ R-INPUT-4, R-INPUT-5, R-SEL-2, R-LIVE-5, R-CONN-6, R-LAYER-2.
   as `isNoteEditing`; the note holds no second focus state.
 - T-5 (R-LIVE-5): `noteDragRegion()` marks a part of a content's view (a header) that
   moves the content when dragged while the content's live view takes input (it is
-  edited): the drag ends editing and moves the content like a press on it (lock, groups,
-  snap and one move edit apply).
+  edited, or under the app's input condition, `.liveInput`): the drag ends editing and
+  moves the content like a press on it (lock, groups, snap and one move edit apply).
 - T-6 (R-CONN-6): `noteConnectorAccessory` places an app view at the label point of each
   selected connector, in screen space above the contents.
 - T-7 (R-LAYER-2): `noteOverlay(alignment:)` places screen-fixed app views above the note

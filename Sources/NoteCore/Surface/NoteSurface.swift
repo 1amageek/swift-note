@@ -391,7 +391,7 @@ struct NoteSurface<ID: Hashable & Sendable>: View {
                         .environment(\.isNoteDropTarget, state.selectionMirror.dropTarget == id)
                 }
             }
-            ForEach(dragRegionIDs(editing: editing), id: \.self) { id in
+            ForEach(dragRegionIDs(editing: editing, live: live), id: \.self) { id in
                 dragRegionHandle(id: id, overrides: overrides, viewport: viewport)
             }
             if let connectorAccessory {
@@ -465,21 +465,23 @@ struct NoteSurface<ID: Hashable & Sendable>: View {
         // Only registered (resident or mounted) contents: never every content (L-1).
         for key in live.registrations.keys {
             guard let id = key.base as? ID, let position = positionByID[id] else { continue }
-            let kept = sources[index.sourceIndices[position]].isKeptLive(at: offsets[position])
+            let source = sources[index.sourceIndices[position]]
+            let kept = source.isKeptLive(at: offsets[position])
+            let input = source.takesLiveInput(at: offsets[position])
             let isEdited = editing == id
             let frame = overrides[id] ?? frames[position]
             let size = frame.size
             // Only a content in the visible region asks for a sharper poster (L-7).
             let shown = frame.intersects(visibleWorld) ? minimumScale : nil
             let presentation = live.presentation(
-                for: key, size: size, editing: isEdited, keep: kept, panning: panning, minimumScale: shown
+                for: key, size: size, editing: isEdited, keep: kept, input: input, panning: panning, minimumScale: shown
             )
             if shown != nil, !LiveCoordinator.isSharp(live.poster(for: key, size: size), minimumScale: minimumScale) {
                 result.unsharp.insert(id)
             }
             result.presentations[id] = presentation
             result.intents.registered.insert(key)
-            if isEdited || kept {
+            if isEdited || kept || input {
                 result.intents.active.insert(key)
             }
             if kept { result.kept.insert(id) }
@@ -514,7 +516,7 @@ struct NoteSurface<ID: Hashable & Sendable>: View {
         let host = LiveHost(
             id: AnyHashable(id), size: frame.size, phase: .live, coordinator: state.live,
             takesInput: takesInput, isSurfaceVisible: isVisible,
-            defersWrites: isEdited || contentSource.isKeptLive(at: offset) || state.isViewportMoving,
+            defersWrites: isEdited || contentSource.isKeptLive(at: offset) || contentSource.takesLiveInput(at: offset) || state.isViewportMoving,
             posterScale: max(displayScale, 1),
             minimumPosterScale: minimumPosterScale,
             needsSharperPoster: needsSharperPoster
@@ -1047,12 +1049,16 @@ struct NoteSurface<ID: Hashable & Sendable>: View {
 
     // MARK: - Drag regions (T-5)
 
-    /// Contents whose drag region gets a handle: the edited one (its view takes input),
-    /// and the one being moved by its region.
-    private func dragRegionIDs(editing: ID?) -> [ID] {
+    /// Contents whose drag region gets a handle: those whose view takes input (the edited
+    /// one, and those under the app's input condition, T-5), and the one being moved by its
+    /// region.
+    private func dragRegionIDs(editing: ID?, live: LiveState) -> [ID] {
         var ids: [ID] = []
         if let regionDrag { ids.append(regionDrag.id) }
         if let editing, editing != regionDrag?.id, state.dragRegions.regions[editing] != nil { ids.append(editing) }
+        for id in live.rows where id != editing && id != regionDrag?.id {
+            if live.presentations[id]?.takesInput == true, state.dragRegions.regions[id] != nil { ids.append(id) }
+        }
         return ids
     }
 

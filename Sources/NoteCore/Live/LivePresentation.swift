@@ -19,6 +19,7 @@ struct LivePresentation: Sendable, Hashable {
         policy: NoteLiveMountPolicy,
         editing: Bool,
         keep: Bool,
+        input: Bool = false,
         latched: Bool,
         panning: Bool,
         sharp: Bool = true
@@ -30,7 +31,7 @@ struct LivePresentation: Sendable, Hashable {
             owner = .overlay
         } else if panning && !editing {
             owner = .canvas
-        } else if editing || keep || latched || !sharp {
+        } else if editing || keep || input || latched || !sharp {
             // A poster that is not sharp for the zoom is captured again while the row
             // shows the live view, once the viewport is still (L-7).
             owner = .overlay
@@ -41,7 +42,8 @@ struct LivePresentation: Sendable, Hashable {
         return LivePresentation(
             owner: owner,
             isMounted: registered && (visible || policy == .persistent),
-            takesInput: visible && editing
+            // The live condition alone gives no input; the app's input condition does (L-2).
+            takesInput: visible && (editing || input)
         )
     }
 }

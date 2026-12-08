@@ -209,7 +209,7 @@ final class LiveCoordinator {
     /// - Parameter minimumScale: the poster scale the current zoom needs where the
     ///   content is shown (L-7); nil when it is not in the visible region.
     func presentation(
-        for id: AnyHashable, size: CGSize, editing: Bool, keep: Bool, panning: Bool, minimumScale: CGFloat? = nil
+        for id: AnyHashable, size: CGSize, editing: Bool, keep: Bool, input: Bool = false, panning: Bool, minimumScale: CGFloat? = nil
     ) -> LivePresentation {
         let registration = registrations[id]
         let current = poster(for: id, size: size)
@@ -219,6 +219,7 @@ final class LiveCoordinator {
             policy: registration?.policy ?? .onInteraction,
             editing: editing,
             keep: keep,
+            input: input,
             latched: latched.contains(id),
             panning: panning,
             sharp: Self.isSharp(current, minimumScale: minimumScale)

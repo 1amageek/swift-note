@@ -34,8 +34,8 @@ extension EnvironmentValues {
 
 extension View {
     /// Marks this part of a content's view (for example its header) as the region that
-    /// moves the content when dragged while the content is edited and its view takes
-    /// input (Stage 3d T-5). The drag ends editing and moves the content like a press on
+    /// moves the content when dragged while its view takes input: it is edited, or under
+    /// the app's input condition (`liveInput`) (Stage 3d T-5). The drag ends editing and moves the content like a press on
     /// it.
     public func noteDragRegion() -> some View {
         modifier(DragRegionModifier())
