@@ -27,6 +27,7 @@ extension WindowHostedTests {
             var custom = true
             var drawsSelection = true
             var editsOnTap = false
+            var viewport = Viewport()
             @ObservationIgnored var context: NoteTableEditingContext?
         }
 
@@ -59,7 +60,7 @@ extension WindowHostedTests {
         struct BoardView: View {
             @Bindable var board: Board
             var body: some View {
-                Note(selection: $board.selection, editing: $board.editing) {
+                Note(selection: $board.selection, editing: $board.editing, viewport: $board.viewport) {
                     NoteContents([Item(id: "table", frame: board.frame)], frame: \.frame) { _ in
                         if board.custom {
                             NoteTable(
@@ -274,7 +275,7 @@ extension WindowHostedTests {
             #expect(board.table[2, 0] == "Q")
         }
 
-        @Test("The standard UI adds and removes rows and columns, selects whole rows and columns without editing text, and its corner moves the table", .timeLimit(.minutes(1)))
+        @Test("The standard UI adds and removes rows and columns, selects whole rows and columns without editing text, its corner selects the table on a click and moves it on a drag", .timeLimit(.minutes(1)))
         func standardStructure() async {
             let board = Board()
             board.custom = false
@@ -282,16 +283,17 @@ extension WindowHostedTests {
             defer { window.close() }
             Base.doubleClick(CGPoint(x: 150, y: 60), in: window)
             await InkIntegrationTests.settle(.milliseconds(400), in: window) { board.editing == "table" }
-            // The table is at (20, 20), 270 x 78; the column bar is 18 points above it, the
-            // row bar 18 points to its leading side. The column buttons follow the bar at
-            // x 294: − 294...308, + 310...324.
-            Self.click(CGPoint(x: 317, y: 9), in: window)
+            // The table is at (20, 20), 270 x 78, at zoom 1; the column bar is 22 points thick,
+            // 4 points above it (y -6...16), the row bar 4 points to its leading side
+            // (x -6...16). The column buttons stand one above the other to the right of the
+            // table at x 294...322 (TP-6): − y -6...22, + y 22...50.
+            Self.click(CGPoint(x: 308, y: 36), in: window)
             await InkIntegrationTests.settle(.milliseconds(300), in: window) { board.table.columnCount == 4 }
             #expect(board.table.columnCount == 4, "+ added a column")
             await InkIntegrationTests.settle(.milliseconds(300), in: window) { board.frame.width == 360 }
             #expect(board.frame.width == 360, "the table refit")
-            // The row buttons are below the row bar at y 102: − at x 2...16.
-            Self.click(CGPoint(x: 9, y: 109), in: window)
+            // The row buttons stand side by side below the row bar at y 102...130: − at x -6...22.
+            Self.click(CGPoint(x: 9, y: 116), in: window)
             await InkIntegrationTests.settle(.milliseconds(300), in: window) { board.table.rowCount == 2 }
             #expect(board.table.rowCount == 2, "− removed the last row")
             #expect(board.editing == "table", "the buttons keep editing")
@@ -318,12 +320,45 @@ extension WindowHostedTests {
             #expect(board.context?.selection == NoteTableCellRange(clicked, clicked))
             #expect(NoteTableEditingContext.cellName(NoteTableCell(row: 1, column: 2)) == "C2")
             #expect(NoteTableEditingContext.columnName(26) == "AA")
-            // The corner grip (x 2...16, y 2...16) moves the table: one move, editing ends (TT-7).
+            // A click on the corner (x -6...16, y -6...16) selects the whole table and keeps
+            // the active cell; no text is edited, the table stays edited (TP-3, TP-5).
+            Self.click(CGPoint(x: 9, y: 9), in: window)
+            await InkIntegrationTests.settle(.milliseconds(300), in: window) { board.context?.selectionKind == .table }
+            #expect(board.context?.selectionKind == .table)
+            #expect(board.context?.selection == NoteTableCellRange(NoteTableCell(row: 0, column: 0), NoteTableCell(row: 1, column: 3)))
+            #expect(board.context?.focused == clicked && board.context?.isEditingText == false && board.editing == "table")
+            // The corner moves the table on a drag: one move, editing ends (TT-7).
             let start = board.frame
             Self.drag(from: CGPoint(x: 9, y: 9), to: CGPoint(x: 59, y: 39), in: window)
             await InkIntegrationTests.settle(.milliseconds(300), in: window) { board.frame.origin != start.origin }
             #expect(board.frame.origin == CGPoint(x: start.minX + 50, y: start.minY + 30), "\(board.frame)")
             #expect(board.editing == nil)
+        }
+
+        @Test("At zoom 0.5 the standard UI's controls keep their size on the screen: the column + adds a column, the row − removes a row, the corner selects the table (TP-4)", .timeLimit(.minutes(1)))
+        func controlsAtScreenSize() async {
+            let board = Board()
+            board.custom = false
+            let window = Self.makeWindow(board)
+            defer { window.close() }
+            board.viewport = Viewport(offset: CGPoint(x: 40, y: 40), zoom: 0.5)
+            await InkIntegrationTests.settle(.milliseconds(200), in: window)
+            // The table, (20, 20) 270 x 78 in the world, is at (50, 50) 135 x 39 on the screen.
+            Base.doubleClick(CGPoint(x: 100, y: 65), in: window)
+            await InkIntegrationTests.settle(.milliseconds(400), in: window) { board.editing == "table" }
+            // On the screen the column buttons are 28 points at x 189...217: − y 24...52,
+            // + y 52...80. At the table's own size they would be 7 points.
+            Self.click(CGPoint(x: 203, y: 72), in: window)
+            await InkIntegrationTests.settle(.milliseconds(300), in: window) { board.table.columnCount == 4 }
+            #expect(board.table.columnCount == 4, "the column + at its screen size")
+            // The row buttons below the row bar: − x 24...52, y 93...121.
+            Self.click(CGPoint(x: 30, y: 115), in: window)
+            await InkIntegrationTests.settle(.milliseconds(300), in: window) { board.table.rowCount == 2 }
+            #expect(board.table.rowCount == 2, "the row − at its screen size")
+            // The corner, 22 points at x 24...46, y 24...46.
+            Self.click(CGPoint(x: 28, y: 28), in: window)
+            await InkIntegrationTests.settle(.milliseconds(300), in: window) { board.context?.selectionKind == .table }
+            #expect(board.context?.selectionKind == .table && board.editing == "table")
         }
 
         /// A press, moves and a release in this window's top-left coordinates.

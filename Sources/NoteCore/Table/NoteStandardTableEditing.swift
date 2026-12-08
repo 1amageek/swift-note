@@ -5,14 +5,16 @@ import SwiftUI
 /// editor over its text while it is edited, a tap that selects the cell under it (a double
 /// tap edits its text), 8-point drag targets on the column and row borders, and outside the
 /// table a bar of column names above, a bar of row numbers to the leading side (a click
-/// selects that column or row), a grip at their corner that moves the table, and − / +
-/// buttons after the last column and below the last row that remove the last one or add
-/// one. A drag across cells selects a range, tinted; a button below the trailing corner
+/// selects that column or row), a corner where they meet that selects the table on a tap
+/// and moves it on a drag, and − / + buttons that remove the last column or row or add one:
+/// the column's one above the other to the right of the table, the row's side by side below
+/// it (Stage 3p). The controls keep their size on the screen at any zoom (TP-4). A drag across cells selects a range, tinted; a button below the trailing corner
 /// merges it, or unmerges the active merged cell (Stage 3j TE-5). Only a double tap edits
 /// text: selecting never does.
 public struct NoteStandardTableEditing: View {
     let context: NoteTableEditingContext
     let ringColor: Color
+    @Environment(\.noteViewportZoom) private var zoom
 
     /// Size of the column or row whose border is being dragged, at the drag's start,
     /// with the drag's start point: a drag cancelled without `onEnded` never lends its
@@ -76,87 +78,112 @@ public struct NoteStandardTableEditing: View {
 
     private var showsSelectionFill: Bool {
         switch context.selectionKind {
-        case .row, .column: true
+        case .row, .column, .table: true
         case .cell, .range: context.selection != context.range(of: context.focused)
         }
     }
 
     private func isColumnSelected(_ column: Int) -> Bool {
+        if case .table = context.selectionKind { return true }
         if case .row = context.selectionKind { return false }
         return (context.selection.firstColumn...context.selection.lastColumn).contains(column)
     }
 
     private func isRowSelected(_ row: Int) -> Bool {
+        if case .table = context.selectionKind { return true }
         if case .column = context.selectionKind { return false }
         return (context.selection.firstRow...context.selection.lastRow).contains(row)
     }
 
     // MARK: - Headers and structure (Keynote-like)
 
-    static let bar: CGFloat = 14
-    static let gap: CGFloat = 4
+    /// The controls' sizes in the table's space: points on the screen at the zoom (TP-4).
+    struct Metrics {
+        let bar: CGFloat
+        let button: CGFloat
+        let gap: CGFloat
+        let font: CGFloat
+        let line: CGFloat
+
+        /// Sizes on the screen: the bars and the corner, the − / + buttons, the space from the
+        /// table, the names' type.
+        static let screen = (bar: CGFloat(22), button: CGFloat(28), gap: CGFloat(4), font: CGFloat(11))
+
+        init(zoom: CGFloat) {
+            let scale = 1 / max(zoom, 0.01)
+            bar = Self.screen.bar * scale
+            button = Self.screen.button * scale
+            gap = Self.screen.gap * scale
+            font = Self.screen.font * scale
+            line = scale
+        }
+    }
 
     @ViewBuilder
     private var headers: some View {
-        let bar = Self.bar, gap = Self.gap
+        let metrics = Metrics(zoom: zoom)
+        let bar = metrics.bar, gap = metrics.gap
         let size = context.size
         let widths = context.columnWidths, heights = context.rowHeights
         let edgesX = [0] + context.columnEdges, edgesY = [0] + context.rowEdges
+        let isTableSelected = context.selectionKind == .table
         // Column names above the table.
         ForEach(widths.indices, id: \.self) { column in
-            Self.header(NoteTableEditingContext.columnName(column), isSelected: isColumnSelected(column))
+            Self.header(NoteTableEditingContext.columnName(column), isSelected: isColumnSelected(column), metrics: metrics)
                 .frame(width: widths[column], height: bar)
                 .offset(x: edgesX[column], y: -(bar + gap))
                 .onTapGesture { context.selectColumn(column) }
         }
         // Row numbers to the leading side.
         ForEach(heights.indices, id: \.self) { row in
-            Self.header(NoteTableEditingContext.rowName(row), isSelected: isRowSelected(row))
+            Self.header(NoteTableEditingContext.rowName(row), isSelected: isRowSelected(row), metrics: metrics)
                 .frame(width: bar, height: heights[row])
                 .offset(x: -(bar + gap), y: edgesY[row])
                 .onTapGesture { context.selectRow(row) }
         }
-        // The corner: a grip that moves the table (TT-7, the note's drag region T-5); a drag
-        // on the cells selects them.
+        // The corner: a tap selects the table (TP-5), a drag moves it (TT-7, the note's drag
+        // region T-5); a drag on the cells selects them.
         Circle()
-            .strokeBorder(ringColor, lineWidth: 1.5)
-            .background(Circle().fill(ringColor.opacity(0.15)))
+            .strokeBorder(ringColor, lineWidth: 1.5 * metrics.line)
+            .background(Circle().fill(ringColor.opacity(isTableSelected ? 0.45 : 0.15)))
             .frame(width: bar, height: bar)
             .contentShape(Rectangle())
-            .noteDragRegion()
+            .noteDragRegion(onTap: { context.selectTable() })
             .offset(x: -(bar + gap), y: -(bar + gap))
-        // Columns: remove the last, add one after it.
+        // Columns: remove the last, add one after it; one above the other to the right of
+        // the table, the first beside the column bar (TP-6).
         Self.stepper(
             remove: { context.removeColumn(context.columns - 1) }, add: { context.insertColumn(at: context.columns) },
-            color: ringColor, canRemove: context.columns > 1
+            color: ringColor, canRemove: context.columns > 1, axis: .vertical, metrics: metrics
         )
         .offset(x: size.width + gap, y: -(bar + gap))
-        // Rows: remove the last, add one below it.
+        // Rows: remove the last, add one below it; side by side below the row bar.
         Self.stepper(
             remove: { context.removeRow(context.rows - 1) }, add: { context.insertRow(at: context.rows) },
-            color: ringColor, canRemove: context.rows > 1
+            color: ringColor, canRemove: context.rows > 1, axis: .horizontal, metrics: metrics
         )
         .offset(x: -(bar + gap), y: size.height + gap)
         // Merge the selection, or unmerge the focused merged cell.
         if context.canMergeSelection {
-            Self.textButton("Merge", color: ringColor) { context.mergeSelection() }
+            Self.textButton("Merge", color: ringColor, metrics: metrics) { context.mergeSelection() }
                 .offset(x: size.width + gap, y: size.height + gap)
         } else if context.canUnmerge {
-            Self.textButton("Unmerge", color: ringColor) { context.unmerge() }
+            Self.textButton("Unmerge", color: ringColor, metrics: metrics) { context.unmerge() }
                 .offset(x: size.width + gap, y: size.height + gap)
         }
     }
 
-    private static func textButton(_ title: String, color: Color, action: @escaping () -> Void) -> some View {
+    private static func textButton(_ title: String, color: Color, metrics: Metrics, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Text(title)
-                .padding(.horizontal, 5)
-                .frame(height: bar)
+                .padding(.horizontal, metrics.font * 0.6)
+                .frame(height: metrics.button)
+                .contentShape(Capsule())
         }
         .buttonStyle(.plain)
-        .font(.system(size: 9, weight: .semibold))
+        .font(.system(size: metrics.font, weight: .semibold))
         .foregroundStyle(color)
-        .background(Capsule().strokeBorder(color, lineWidth: 1))
+        .background(Capsule().strokeBorder(color, lineWidth: metrics.line))
         .fixedSize()
     }
 
@@ -173,26 +200,36 @@ public struct NoteStandardTableEditing: View {
             }
     }
 
-    private static func header(_ title: String, isSelected: Bool) -> some View {
+    private static func header(_ title: String, isSelected: Bool, metrics: Metrics) -> some View {
         Text(title)
-            .font(.system(size: 9))
+            .font(.system(size: metrics.font))
             .foregroundStyle(.secondary)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(isSelected ? Color.secondary.opacity(0.25) : Color.secondary.opacity(0.08))
-            .overlay { Rectangle().strokeBorder(Color.secondary.opacity(0.35), lineWidth: 0.5) }
+            .overlay { Rectangle().strokeBorder(Color.secondary.opacity(0.35), lineWidth: 0.5 * metrics.line) }
             .contentShape(Rectangle())
     }
 
-    private static func stepper(remove: @escaping () -> Void, add: @escaping () -> Void, color: Color, canRemove: Bool) -> some View {
-        HStack(spacing: 2) {
-            Button(action: remove) { Text("−").frame(width: bar, height: bar) }
+    private static func stepper(
+        remove: @escaping () -> Void, add: @escaping () -> Void, color: Color, canRemove: Bool,
+        axis: Axis, metrics: Metrics
+    ) -> some View {
+        let buttons = Group {
+            Button(action: remove) { Text("−").frame(width: metrics.button, height: metrics.button).contentShape(Rectangle()) }
                 .disabled(!canRemove)
-            Button(action: add) { Text("+").frame(width: bar, height: bar) }
+            Button(action: add) { Text("+").frame(width: metrics.button, height: metrics.button).contentShape(Rectangle()) }
+        }
+        return Group {
+            if axis == .vertical {
+                VStack(spacing: 0) { buttons }
+            } else {
+                HStack(spacing: 0) { buttons }
+            }
         }
         .buttonStyle(.plain)
-        .font(.system(size: 10, weight: .semibold))
+        .font(.system(size: metrics.font * 1.2, weight: .semibold))
         .foregroundStyle(color)
-        .background(Capsule().strokeBorder(color, lineWidth: 1))
+        .background(Capsule().strokeBorder(color, lineWidth: metrics.line))
     }
 
     /// Thin drag targets on the right border of every column and the bottom border of

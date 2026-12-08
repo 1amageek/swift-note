@@ -6,14 +6,23 @@ import SwiftUI
 @Observable
 final class DragRegionRegistry<ID: Hashable & Sendable> {
     private(set) var regions: [ID: CGRect] = [:]
+    /// How many taps each content's drag region has had (Stage 3p TP-2): the content runs its
+    /// tap action when its count changes.
+    private(set) var taps: [ID: Int] = [:]
 
     func report(_ id: ID, _ rect: CGRect?) {
         if regions[id] != rect { regions[id] = rect }
     }
 
+    func tap(_ id: ID) {
+        taps[id, default: 0] += 1
+    }
+
     func prune(keeping isPresent: (ID) -> Bool) {
         let gone = regions.keys.filter { !isPresent($0) }
         for id in gone { regions[id] = nil }
+        let goneTaps = taps.keys.filter { !isPresent($0) }
+        for id in goneTaps { taps[id] = nil }
     }
 }
 
@@ -30,6 +39,8 @@ enum NoteSurfaceSpace {
 extension EnvironmentValues {
     /// Reports the frame of the content's drag region (T-5).
     @Entry var noteDragRegionReport: (@MainActor (CGRect?) -> Void)? = nil
+    /// How many taps the content's drag region has had (Stage 3p TP-2).
+    @Entry var noteDragRegionTaps: Int = 0
 }
 
 extension View {
@@ -37,16 +48,21 @@ extension View {
     /// moves the content when dragged while its view takes input: it is edited, or under
     /// the app's input condition (`liveInput`) (Stage 3d T-5). The drag ends editing and moves the content like a press on
     /// it.
-    public func noteDragRegion() -> some View {
-        modifier(DragRegionModifier())
+    ///
+    /// - Parameter onTap: runs when a press on the region ends without moving (Stage 3p TP-2).
+    public func noteDragRegion(onTap: (@MainActor () -> Void)? = nil) -> some View {
+        modifier(DragRegionModifier(onTap: onTap))
     }
 }
 
 private struct DragRegionModifier: ViewModifier {
+    let onTap: (@MainActor () -> Void)?
     @Environment(\.noteDragRegionReport) private var report
+    @Environment(\.noteDragRegionTaps) private var taps
 
     func body(content: Content) -> some View {
         content
+            .onChange(of: taps) { onTap?() }
             .onGeometryChange(for: CGRect.self) { proxy in
                 proxy.frame(in: .named(NoteContentSpace.name))
             } action: { rect in

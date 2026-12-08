@@ -63,6 +63,9 @@ struct NoteTableEditingView: View {
         case .column(let column):
             preferred = NoteTableCell(row: cell.row, column: column)
             selection = target
+        case .table:
+            preferred = cell
+            selection = target
         }
         let anchor = layout.range(of: preferred).anchor
         // TS-8: a holding cell can be selected while text focus stays where it is.

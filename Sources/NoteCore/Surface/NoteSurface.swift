@@ -552,6 +552,8 @@ struct NoteSurface<ID: Hashable & Sendable>: View {
             .environment(\.noteReturnKeys, returnKeys)
             .environment(\.noteEndEditing, NoteEndEditingAction { state.endEditing() })
             .environment(\.noteDragRegionReport, { [regions = state.dragRegions] rect in regions.report(id, rect) })
+            .environment(\.noteDragRegionTaps, state.dragRegions.taps[id] ?? 0)
+            .environment(\.noteViewportZoom, viewport.zoom)
             // Native views render at the zoomed resolution; posters stay at the display's.
             .environment(\.displayScale, max(displayScale, 1) * max(viewport.zoom, 1))
             .frame(width: frame.width, height: frame.height)
@@ -1133,6 +1135,8 @@ struct NoteSurface<ID: Hashable & Sendable>: View {
                         movePointer(to: value.location, viewport: state.viewport)
                         releasePointer()
                     }
+                    // A press that ends without moving is a tap: the content's (TP-2).
+                    .exclusively(before: TapGesture().onEnded { [regions = state.dragRegions] in regions.tap(id) })
             )
     }
 

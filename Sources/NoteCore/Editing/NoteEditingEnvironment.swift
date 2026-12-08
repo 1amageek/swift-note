@@ -9,6 +9,11 @@ extension EnvironmentValues {
     /// True in the views of selected contents.
     @Entry public var isNoteSelected: Bool = false
 
+    /// The viewport's zoom, given to every content's live view (1 outside a note), for the
+    /// controls a content keeps at a size on the screen (Stage 3p TP-1). The content itself is
+    /// drawn at the zoom.
+    @Entry public var noteViewportZoom: CGFloat = 1
+
     /// True in the view of the content under the pointer (not one in front of it), on
     /// platforms with a pointer (Stage 3d T-4).
     @Entry public var isNoteHovered: Bool = false

@@ -17,6 +17,8 @@ public struct NoteTableEditingContext {
         case range
         case row(Int)
         case column(Int)
+        /// The whole table (Stage 3p TP-3).
+        case table
     }
 
     let layout: NoteTableLayout
@@ -48,6 +50,7 @@ public struct NoteTableEditingContext {
         case extent(NoteTableCell)
         case row(Int)
         case column(Int)
+        case table
 
         @MainActor
         func resolve(in layout: NoteTableLayout, focused: NoteTableCell) -> (kind: SelectionKind, range: NoteTableCellRange) {
@@ -67,6 +70,8 @@ public struct NoteTableEditingContext {
                 let column = min(max(0, index), columns - 1)
                 let range = NoteTableCellRange(NoteTableCell(row: 0, column: column), NoteTableCell(row: rows - 1, column: column))
                 return (.column(column), layout.expanded(range))
+            case .table:
+                return (.table, NoteTableCellRange(NoteTableCell(row: 0, column: 0), NoteTableCell(row: rows - 1, column: columns - 1)))
             }
         }
     }
@@ -174,6 +179,12 @@ public struct NoteTableEditingContext {
     /// text editing (TT-4).
     public func selectColumn(_ column: Int) {
         selectionHandler(.column(min(max(0, column), columns - 1)))
+    }
+
+    /// Selects the whole table; the active cell stays where it is. Ends text editing (TT-4,
+    /// Stage 3p TP-3).
+    public func selectTable() {
+        selectionHandler(.table)
     }
 
     /// Selects the range from the active cell to `cell` (clamped into the table). Ends text

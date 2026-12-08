@@ -2346,3 +2346,35 @@ TT-5); TE-3's "Selecting a row or column moves text focus" (it moves the active 
 Not verified: two quick clicks at different cells (the system's click count decides; synthesized
 events carry the count they are given); iOS taps on a device or simulator (the host's tap count
 path is Stage 3g's).
+
+# NoteCore — Stage 3p Contract (Table Controls at Screen Size, the Corner Selects the Table)
+
+Asked 2026-12-08 by the person, on the standard table UI: "テーブルのアフォーダンスが小さすぎて
+使いにくい。左上の原点は選択したらテーブルを選択したことになるべきだし。行を増やすのは横方向でいい
+が、列を増やすのは縦方向にUIを持たせるべきだろ。" The controls were 14 points of the table's own
+space, so they shrank with the zoom; a click on the corner did nothing; the column buttons lay
+side by side like the row buttons.
+
+- TP-1 `EnvironmentValues.noteViewportZoom`: the note gives every content's live view the
+  viewport's zoom (1 outside a note). A content reads it only for what keeps its size on the
+  screen; the content itself is drawn at the zoom as before.
+- TP-2 `noteDragRegion(onTap:)`: a press on the drag region (T-5) that ends without moving is a
+  tap; the note counts it for that content (`noteDragRegionTaps`) and the content's `onTap`
+  runs on the count's change, with the view's current state. A drag moves the content as
+  before (T-5) and is no tap.
+- TP-3 `NoteTableEditingContext.selectTable()` and `SelectionKind.table`: the whole table is
+  selected: every cell is in the selection, the active cell stays where it was, no text is
+  edited (TT-4). Like a row or column selection it holds while the active cell stays.
+- TP-4 The standard UI (`NoteStandardTableEditing`) keeps its controls at a size on the screen,
+  whatever the zoom (TP-1): the column and row bars and the corner where they meet are 22
+  points thick with their names at 11 points, the − / + buttons 28 points, 4 points from the
+  table.
+- TP-5 Its corner selects the table on a tap (TP-2, TP-3) and moves it on a drag (TT-7); while
+  the table is selected every column name and row number shows selected, and the tint covers
+  the table.
+- TP-6 The column buttons stand one above the other to the right of the table, the first beside
+  the column bar (the direction a column is added, as the row buttons stand side by side below
+  the row bar, where a row is added).
+
+Supersedes: TT-7's "the corner … no longer ends editing on a click" (a click now selects the
+table); Stage 3i UI-6's sizes of the bars and buttons.
