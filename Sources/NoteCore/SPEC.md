@@ -2371,10 +2371,12 @@ side by side like the row buttons.
   table. The column buttons sit on the column bar's line and the row buttons in the row bar's
   column, so nothing stands out of the bars' lines (2026-12-08, the person, on bars of 22 and
   buttons of 28: "サイズもあってない").
-- TP-7 The controls are Liquid Glass (`glassEffect`): the bars are glass capsules holding the
-  names, a selected name a tinted capsule in them; the corner, the − / + buttons and Merge are
-  interactive glass, the corner tinted while the table is selected (2026-12-08, the person: "UIは
-  リキッドグラスにすると言っているはずだし"; the first version drew outlines and gray fills).
+- TP-7 The buttons are Liquid Glass (`glassEffect`, interactive): the corner, the − / + buttons
+  and Merge, the corner tinted while the table is selected (2026-12-08, the person: "UIは
+  リキッドグラスにすると言っているはずだし"; the first version drew outlines). The column and row
+  bars are not: each name is a gray cell with a hairline border, darker while selected, as
+  before (the person, on bars made glass: "テーブルの行と列までそれにしてどうするんだよ。そこは
+  今まで通りでいいだろ").
 - TP-5 Its corner selects the table on a tap (TP-2, TP-3) and moves it on a drag (TT-7); while
   the table is selected every column name and row number shows selected, and the tint covers
   the table.

@@ -103,6 +103,8 @@ public struct NoteStandardTableEditing: View {
         let control: CGFloat
         let gap: CGFloat
         let font: CGFloat
+        /// The bars' cell borders: half a point on the screen.
+        let hairline: CGFloat
 
         /// Sizes on the screen: every control, the space from the table, the names' type.
         static let screen = (control: CGFloat(28), gap: CGFloat(6), font: CGFloat(12))
@@ -112,6 +114,7 @@ public struct NoteStandardTableEditing: View {
             control = Self.screen.control * scale
             gap = Self.screen.gap * scale
             font = Self.screen.font * scale
+            hairline = 0.5 * scale
         }
     }
 
@@ -123,28 +126,16 @@ public struct NoteStandardTableEditing: View {
         let widths = context.columnWidths, heights = context.rowHeights
         let edgesX = [0] + context.columnEdges, edgesY = [0] + context.rowEdges
         let isTableSelected = context.selectionKind == .table
-        // The column bar above the table and the row bar to its leading side: glass capsules
-        // holding the names (TP-7); a name selects its column or row.
-        Capsule()
-            .fill(.clear)
-            .glassEffect(.regular, in: Capsule())
-            .frame(width: size.width, height: control)
-            .offset(x: 0, y: -(control + gap))
-            .allowsHitTesting(false)
-        Capsule()
-            .fill(.clear)
-            .glassEffect(.regular, in: Capsule())
-            .frame(width: control, height: size.height)
-            .offset(x: -(control + gap), y: 0)
-            .allowsHitTesting(false)
+        // Column names above the table and row numbers to its leading side, gray cells (TP-7);
+        // a name selects its column or row.
         ForEach(widths.indices, id: \.self) { column in
-            Self.header(NoteTableEditingContext.columnName(column), isSelected: isColumnSelected(column), color: ringColor, metrics: metrics)
+            Self.header(NoteTableEditingContext.columnName(column), isSelected: isColumnSelected(column), metrics: metrics)
                 .frame(width: widths[column], height: control)
                 .offset(x: edgesX[column], y: -(control + gap))
                 .onTapGesture { context.selectColumn(column) }
         }
         ForEach(heights.indices, id: \.self) { row in
-            Self.header(NoteTableEditingContext.rowName(row), isSelected: isRowSelected(row), color: ringColor, metrics: metrics)
+            Self.header(NoteTableEditingContext.rowName(row), isSelected: isRowSelected(row), metrics: metrics)
                 .frame(width: control, height: heights[row])
                 .offset(x: -(control + gap), y: edgesY[row])
                 .onTapGesture { context.selectRow(row) }
@@ -208,17 +199,14 @@ public struct NoteStandardTableEditing: View {
             }
     }
 
-    /// A name in a bar: a tinted capsule while its column or row is selected (TP-7).
-    private static func header(_ title: String, isSelected: Bool, color: Color, metrics: Metrics) -> some View {
+    /// A name in a bar: a gray cell, darker while its column or row is selected (TP-7).
+    private static func header(_ title: String, isSelected: Bool, metrics: Metrics) -> some View {
         Text(title)
-            .font(.system(size: metrics.font, weight: isSelected ? .semibold : .regular))
-            .foregroundStyle(isSelected ? color : .secondary)
+            .font(.system(size: metrics.font))
+            .foregroundStyle(.secondary)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background {
-                if isSelected {
-                    Capsule().fill(color.opacity(0.22)).padding(metrics.gap / 2)
-                }
-            }
+            .background(isSelected ? Color.secondary.opacity(0.25) : Color.secondary.opacity(0.08))
+            .overlay { Rectangle().strokeBorder(Color.secondary.opacity(0.35), lineWidth: metrics.hairline) }
             .contentShape(Rectangle())
     }
 
