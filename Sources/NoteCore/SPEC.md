@@ -535,6 +535,7 @@ what a cut copied.
 | Edit › Copy, Cut and a `duplicate:` item targeting the surface are enabled and their key equivalents act once; with nothing copyable they find no target (macOS, the responder chain of a real window and a real menu) | `NoteInteractionIntegrationTests.copyActions` |
 | iOS answers `canPerformAction` for copy, cut and duplicate by the same rule, only as first responder; Command-D is a key command while nothing is edited | `NoteIOSInputTests.copyActions` (simulator; the actions are called directly) |
 | A held press on a content returns `.selection` and marks its release no tap without cancelling the press; the host opens the content's menu on release within 10 points, not after a move; the menu keeps Cut, Copy and Duplicate | `CopyActionTests.held`, `NoteIOSInputTests.selectionMenu` (simulator; the recognizer's handler is called with its states) |
+| While a table cell's text is typed, Copy is the text view's and Duplicate reaches no one; with the headers only, Copy and Duplicate act on the table card (macOS, a real window) | `NoteTableIntegrationTests.cellEditing` |
 | The system's Duplicate appears in a content's edit menu on a device | not verified (no device run) |
 
 ---

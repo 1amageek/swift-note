@@ -23,7 +23,10 @@ extension WindowHostedTests {
         final class Board {
             var items: [Item]
             var editing: String?
+            var selection: Set<String> = []
             var edits: [NoteEdit<String>] = []
+            var copied: [[String]] = []
+            var duplicated: [[String]] = []
             init() {
                 var table = NoteTableContent(rows: 3, columns: 3, columnWidth: 90, rowHeight: 26)
                 table[0, 0] = "Name"; table[0, 1] = "Kind"; table[0, 2] = "Size"
@@ -50,7 +53,7 @@ extension WindowHostedTests {
         struct BoardView: View {
             @Bindable var board: Board
             var body: some View {
-                Note(editing: $board.editing) {
+                Note(selection: $board.selection, editing: $board.editing) {
                     NoteContents(board.items, frame: \.frame) { item in
                         if item.table != nil {
                             NoteTable(content: board.tableBinding(), font: .system(size: 13))
@@ -62,6 +65,11 @@ extension WindowHostedTests {
                     .resizeRule { $0.table != nil ? .fixed : NoteResizeRule() }
                 }
                 .onNoteEdit { board.apply($0) }
+                .onNoteCopy(
+                    canCopy: { _ in true },
+                    copy: { board.copied.append($0); return true },
+                    duplicate: { board.duplicated.append($0) }
+                )
             }
         }
 
@@ -130,6 +138,12 @@ extension WindowHostedTests {
                 board.editing == "table" && window.firstResponder is NoteTextEditor.FocusingTextView
             }
             #expect(board.editing == "table")
+            // While a cell's text is typed, Copy is the text view's and Duplicate reaches no
+            // one: the note copies nothing (swift-note SPEC, Copy, C-1).
+            let typing = window.firstResponder
+            _ = typing?.tryToPerform(#selector(NSText.copy(_:)), with: nil)
+            #expect(typing?.tryToPerform(Selector(("duplicate:")), with: nil) == false, "Duplicate passes the text view to no one")
+            #expect(board.copied.isEmpty && board.duplicated.isEmpty)
             Self.type("Bob", in: window)
             WindowHostedTests.waitUntil(timeout: 1, in: window) { board.table[1, 1] == "Bob" }
             #expect(board.table[1, 1] == "Bob", "the double-clicked cell is edited")
@@ -163,6 +177,12 @@ extension WindowHostedTests {
             Self.type("z", in: window)
             WindowHostedTests.waitUntil(timeout: 0.3, in: window) { false }
             #expect(board.table[2, 2] == "x\ny", "no text is edited after Escape")
+            // The headers only, no cell typed in: Copy and Duplicate are the note's, on the
+            // table card (C-1, 2026-12-08).
+            let headers = window.firstResponder
+            #expect(headers?.tryToPerform(#selector(NSText.copy(_:)), with: nil) == true)
+            #expect(headers?.tryToPerform(Selector(("duplicate:")), with: nil) == true)
+            #expect(board.copied == [["table"]] && board.duplicated == [["table"]], "\(board.copied) \(board.duplicated)")
             Self.key(53, "\u{1b}", in: window)  // Escape again: the table
             WindowHostedTests.waitUntil(timeout: 1, in: window) { board.editing == nil }
             #expect(board.editing == nil)
