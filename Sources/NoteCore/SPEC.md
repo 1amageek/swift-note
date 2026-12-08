@@ -1793,7 +1793,7 @@ Tables:
   UI (`NoteStandardTableEditing`), after Keynote: a focus ring, a tap focuses a cell,
   Tab / Shift-Tab / Return move the focus, Escape ends editing, border drag targets, and
   outside the table a bar of column names above and of row numbers to the leading side
-  (a click focuses that column or row), a corner button that ends editing, and − / +
+  (a click selects that column or row), a corner button that ends editing, and − / +
   buttons after the last column and below the last row.
 - UI-7: `NoteTable(content:font:style:focus:) { context in View }` replaces the editing UI.
   `NoteTableEditingContext` gives the layout (cell, text, column and row geometry in the
@@ -1904,7 +1904,8 @@ NoteTableContent
     merge(_:) -> Bool, unmerge(containing:) -> Bool, mergedRange(containing:)
 
 NoteTableEditingContext
-    selection: NoteTableCellRange, merges, range(of:)
+    selection: NoteTableCellRange, selectionKind: SelectionKind, merges, range(of:)
+    selectCell(_:), selectRow(_:), selectColumn(_:)
     extendSelection(to:), canMergeSelection, mergeSelection(), canUnmerge, unmerge()
 ```
 
@@ -1946,15 +1947,21 @@ NoteTableEditingContext
 - TE-2 Tab, Shift-Tab and Return skip covered cells: next and previous in reading order
   of the cells' anchors; below is the cell under the merge's last row, in the focused
   column.
-- TE-3 The selection is the rectangle from the focused cell to an extent cell, grown
-  until no merge crosses its border. Focusing a cell collapses it to that cell's merge
-  or the cell.
+- TE-3 A selection can be a cell, a rectangle from the focused cell to an extent cell,
+  a whole row or a whole column. It grows until no merge crosses its border. The
+  context reports the selection kind and, for a row or column, the requested index
+  clamped to the grid. Focusing a cell collapses the selection to that cell's merge
+  or the cell. Selecting a row or column moves text focus to its intersection with
+  the previously focused column or row if that cell can take focus. Holding cells
+  can be selected and preserve the current text focus.
 - TE-4 `mergeSelection()` merges the selection when it is a valid new merge (TM-1,
   more than one cell) and focuses its anchor; `unmerge()` unmerges the focused merge.
-  Both change the content through the table's binding, as other edits do.
-- TE-5 The standard UI: a drag across cells selects the range; the selection is tinted;
-  a button below the table's trailing corner merges the selection, or unmerges the
-  focused merge.
+  The focused merge must be inside the selection. Both change the content through
+  the table's binding, as other edits do.
+- TE-5 The standard UI uses the context's actions. A click selects a cell, a drag
+  selects a range, and a header click selects a row or column. The selection is
+  highlighted. A button below the table's trailing corner merges the selection, or
+  unmerges the focused merge.
 
 ## Verification plan
 

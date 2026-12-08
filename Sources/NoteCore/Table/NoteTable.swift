@@ -17,7 +17,8 @@ import SwiftUI
 /// note edits it, one focused cell at a time is edited (Stage 3i UI-6): by default the
 /// double-clicked cell first, then Tab / Shift-Tab, Return (cell below) or a click choose
 /// the cell, Option-Return breaks a line, and Escape ends editing. A drag across cells
-/// selects a range, which the standard UI merges or unmerges (Stage 3j); merged cells
+/// selects a range, and clicking a header selects its row or column. The standard UI
+/// can merge the selection or unmerge the focused cell (Stage 3j); merged cells
 /// are part of `NoteTableContent`. The editing UI — how
 /// the focused cell is shown and chosen, the border targets — and the keys are the app's
 /// to replace (UI-7); the table draws no selection (UI-9).

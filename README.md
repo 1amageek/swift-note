@@ -179,16 +179,21 @@ NoteContents(tables, frame: \.frame) { item in
 While a table is edited, one focused cell is edited at a time. The standard UI shows:
 
 - a focus ring;
-- column names and row numbers around the table;
+- column names and row numbers around the table that select the whole column or row;
 - − / + buttons that remove or add columns and rows;
 - drag targets on the borders;
-- a drag across cells to select a range, and a Merge / Unmerge button for it.
+- a click selects a cell, a drag selects a range, and Merge / Unmerge applies when available.
 
 Replace the UI, the keys and the focus with
 `NoteTable(content:font:style:focus:commands:editingUI:)`. Its `NoteTableEditingContext`
 gives the layout, the focused cell's editor, the focus moves, the column and row sizes,
 row and column insertion and removal, the selection and merging, and the names
 (`A`, `B`, … / `1`, `2`, …).
+
+Custom controls can call `selectCell(_:)`, `selectRow(_:)`, `selectColumn(_:)`, and
+`extendSelection(to:)`. Use `selectionKind` to identify which control is active and
+`rect(of: context.selection)` to draw the selected range, including whole merged cells.
+`focused` identifies the cell that receives text input.
 
 Merged cells are part of the table's data, so an app or an AI can build them directly:
 

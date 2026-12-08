@@ -3,16 +3,25 @@ import SwiftUI
 /// What a table's editing UI knows and can do (Stage 3i UI-7, Stage 3j). Geometry is in
 /// the table's coordinates: the editing UI fills the table, top-leading at (0, 0).
 ///
-/// The focused cell is always a merge's anchor or an unmerged cell; the selection is the
-/// rectangle from it to an extent, grown to whole merges.
+/// Focus identifies the cell's text editor. Selection identifies the cells targeted by
+/// table actions, including range, row and column selections.
 @MainActor
 public struct NoteTableEditingContext {
+    /// The action that defines the selection. Row and column indices are zero-based;
+    /// `selection` includes any additional cells needed to cover whole merges.
+    public enum SelectionKind: Equatable, Sendable {
+        case cell
+        case range
+        case row(Int)
+        case column(Int)
+    }
+
     let layout: NoteTableLayout
     /// The focused cell, whose text the editor edits: a merge's anchor or an unmerged cell.
     public let focused: NoteTableCell
-    /// The selected range: the focused cell's merge (or the cell), or the rectangle from
-    /// it to the extent set by `extendSelection(to:)`, grown to whole merges.
+    /// The selected cells, expanded to include every merge they touch.
     public let selection: NoteTableCellRange
+    public let selectionKind: SelectionKind
     /// The table drawn without the focused cell's text: grid, fills and the other cells.
     public let table: AnyView
     /// The text editor of the focused cell, to place over its text rectangle (or anywhere);
@@ -23,7 +32,35 @@ public struct NoteTableEditingContext {
     let rowHandler: (Int, CGFloat) -> Void
     let endHandler: () -> Void
     let structureHandler: (Structure) -> Void
-    let extentHandler: (NoteTableCell) -> Void
+    let selectionHandler: (SelectionTarget) -> Void
+
+    enum SelectionTarget {
+        case cell(NoteTableCell)
+        case extent(NoteTableCell)
+        case row(Int)
+        case column(Int)
+
+        @MainActor
+        func resolve(in layout: NoteTableLayout, focused: NoteTableCell) -> (kind: SelectionKind, range: NoteTableCellRange) {
+            let rows = layout.rowHeights.count
+            let columns = layout.columnWidths.count
+            switch self {
+            case .cell(let cell):
+                return (.cell, layout.range(of: cell.clamped(rows: rows, columns: columns)))
+            case .extent(let cell):
+                let range = NoteTableCellRange(focused, cell.clamped(rows: rows, columns: columns))
+                return (.range, layout.expanded(range))
+            case .row(let index):
+                let row = min(max(0, index), rows - 1)
+                let range = NoteTableCellRange(NoteTableCell(row: row, column: 0), NoteTableCell(row: row, column: columns - 1))
+                return (.row(row), layout.expanded(range))
+            case .column(let index):
+                let column = min(max(0, index), columns - 1)
+                let range = NoteTableCellRange(NoteTableCell(row: 0, column: column), NoteTableCell(row: rows - 1, column: column))
+                return (.column(column), layout.expanded(range))
+            }
+        }
+    }
 
     enum Structure {
         case insertRow(Int), removeRow(Int), insertColumn(Int), removeColumn(Int)
@@ -70,8 +107,27 @@ public struct NoteTableEditingContext {
         focusHandler(layout.range(of: cell.clamped(rows: rows, columns: columns)).anchor)
     }
 
-    /// Extends the selection from the focused cell to `cell` (clamped into the table).
-    public func extendSelection(to cell: NoteTableCell) { extentHandler(cell.clamped(rows: rows, columns: columns)) }
+    /// Selects a cell or its whole merge. Moves text focus to its anchor if it can take focus.
+    public func selectCell(_ cell: NoteTableCell) {
+        selectionHandler(.cell(cell.clamped(rows: rows, columns: columns)))
+    }
+
+    /// Selects the whole row (index clamped into the table) and any merges it touches.
+    /// Moves text focus to the cell in that row in the focused column if it can take focus.
+    public func selectRow(_ row: Int) {
+        selectionHandler(.row(min(max(0, row), rows - 1)))
+    }
+
+    /// Selects the whole column (index clamped into the table) and any merges it touches.
+    /// Moves text focus to the cell in that column in the focused row if it can take focus.
+    public func selectColumn(_ column: Int) {
+        selectionHandler(.column(min(max(0, column), columns - 1)))
+    }
+
+    /// Selects the range from the focused cell to `cell` (clamped into the table).
+    public func extendSelection(to cell: NoteTableCell) {
+        selectionHandler(.extent(cell.clamped(rows: rows, columns: columns)))
+    }
 
     /// Whether `mergeSelection()` merges: the selection has more than one cell, is not
     /// already one merge, and lies in the header rows or in the body rows.
@@ -87,11 +143,14 @@ public struct NoteTableEditingContext {
         structureHandler(.merge(selection))
     }
 
-    /// Whether the focused cell is a merge that `unmerge()` splits.
-    public var canUnmerge: Bool { layout.merges.contains { $0.contains(focused) } }
+    /// Whether the selection includes the focused merge.
+    public var canUnmerge: Bool { layout.merges.contains { $0.contains(focused) && selection.contains($0) } }
 
     /// Unmerges the focused merge; its text stays in the anchor.
-    public func unmerge() { structureHandler(.unmerge(focused)) }
+    public func unmerge() {
+        guard canUnmerge else { return }
+        structureHandler(.unmerge(focused))
+    }
     /// Sets a column's minimum width, at least `minimumColumnWidth`.
     public func setColumnWidth(_ column: Int, to width: CGFloat) { columnHandler(column, width) }
     /// Sets a row's minimum height, at least `minimumRowHeight`; rows still grow to fit text.

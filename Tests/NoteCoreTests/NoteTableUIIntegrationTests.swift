@@ -71,7 +71,10 @@ extension WindowHostedTests {
                                 }
                             ) { context in YellowFocus(context: context, board: board) }
                         } else {
-                            NoteTable(content: $board.table, font: .system(size: 13))
+                            NoteTable(content: $board.table, font: .system(size: 13)) { context in
+                                let _ = { board.context = context }()
+                                NoteStandardTableEditing(context, ringColor: NoteTableStyle.standard.activeCellColor)
+                            }
                         }
                     }
                     .editable { _ in true }
@@ -162,6 +165,54 @@ extension WindowHostedTests {
             #expect(board.table[2, 2] == "Z" && board.table[1, 1].isEmpty)
         }
 
+        @Test("Custom UI selects cells, rows and columns across merges", .timeLimit(.minutes(1)))
+        func customSelection() throws {
+            let board = Board()
+            let vertical = NoteTableCellRange(NoteTableCell(row: 1, column: 1), NoteTableCell(row: 2, column: 1))
+            let horizontal = NoteTableCellRange(NoteTableCell(row: 0, column: 0), NoteTableCell(row: 0, column: 1))
+            let mergedVertically = board.table.merge(vertical)
+            let mergedHorizontally = board.table.merge(horizontal)
+            #expect(mergedVertically && mergedHorizontally)
+            let holding = NoteTableCell(row: 2, column: 2)
+            board.table.hold("photo", at: holding, aspectRatio: 2)
+            let original = board.table
+            board.focus = NoteTableCell(row: 1, column: 1)
+            let window = Self.makeWindow(board)
+            defer { window.close() }
+            board.editing = "table"
+            WindowHostedTests.waitUntil(timeout: 2, in: window) { board.context != nil }
+
+            let initial = try #require(board.context)
+            initial.selectRow(Int.max)
+            WindowHostedTests.waitUntil(timeout: 1, in: window) { board.context?.selectionKind == .row(2) }
+            let rows = NoteTableCellRange(NoteTableCell(row: 1, column: 0), NoteTableCell(row: 2, column: 2))
+            #expect(board.context?.selectionKind == .row(2))
+            #expect(board.context?.selection == rows, "the row extends across the vertical merge")
+
+            let rowSelection = try #require(board.context)
+            rowSelection.selectColumn(1)
+            WindowHostedTests.waitUntil(timeout: 1, in: window) { board.context?.selectionKind == .column(1) }
+            let columns = NoteTableCellRange(NoteTableCell(row: 0, column: 0), NoteTableCell(row: 2, column: 1))
+            #expect(board.context?.selectionKind == .column(1))
+            #expect(board.context?.selection == columns, "the column extends across the horizontal merge")
+            #expect(board.context?.canMergeSelection == false, "the selection spans the header and body")
+
+            let columnSelection = try #require(board.context)
+            columnSelection.selectCell(NoteTableCell(row: 2, column: 1))
+            WindowHostedTests.waitUntil(timeout: 1, in: window) { board.context?.selectionKind == .cell }
+            #expect(board.context?.selection == vertical)
+            #expect(board.focus == vertical.anchor)
+
+            let cellSelection = try #require(board.context)
+            cellSelection.selectCell(holding)
+            let single = NoteTableCellRange(holding, holding)
+            WindowHostedTests.waitUntil(timeout: 1, in: window) { board.context?.selection == single }
+            #expect(board.context?.selection == single)
+            #expect(board.focus == vertical.anchor, "selecting a holding cell preserves text focus")
+            #expect(board.context?.canUnmerge == false, "the focused merge is outside the selection")
+            #expect(board.table == original)
+        }
+
         @Test("The standard UI: a click focuses the clicked cell (UI-6)", .timeLimit(.minutes(1)))
         func standardClickFocus() async {
             let board = Board()
@@ -176,9 +227,12 @@ extension WindowHostedTests {
             Base.type("Q", in: window)
             await InkIntegrationTests.settle(.milliseconds(200), in: window) { board.table[2, 0] == "Q" }
             #expect(board.table[2, 0] == "Q" && board.table[1, 1].isEmpty)
+            let clicked = NoteTableCell(row: 2, column: 0)
+            #expect(board.context?.selectionKind == .cell)
+            #expect(board.context?.selection == NoteTableCellRange(clicked, clicked))
         }
 
-        @Test("The standard UI's headers and buttons outside the table: names, add and remove columns and rows, focus a column, end editing (UI-6)", .timeLimit(.minutes(1)))
+        @Test("The standard UI adds and removes rows and columns, selects whole rows and columns, and ends editing", .timeLimit(.minutes(1)))
         func standardStructure() async {
             let board = Board()
             board.custom = false
@@ -199,12 +253,23 @@ extension WindowHostedTests {
             await InkIntegrationTests.settle(.milliseconds(300), in: window) { board.table.rowCount == 2 }
             #expect(board.table.rowCount == 2, "− removed the last row")
             #expect(board.editing == "table", "the buttons keep editing")
-            // Column C's header (x 200...290) focuses column C in the focused row (1).
+            // Column C's header (x 200...290) selects C and focuses its cell in row 1.
             Self.click(CGPoint(x: 245, y: 9), in: window)
-            await InkIntegrationTests.settle(.milliseconds(300), in: window)
+            await InkIntegrationTests.settle(.milliseconds(300), in: window) { board.context?.selectionKind == .column(2) }
+            #expect(board.context?.selectionKind == .column(2))
+            #expect(board.context?.selection == NoteTableCellRange(NoteTableCell(row: 0, column: 2), NoteTableCell(row: 1, column: 2)))
             Base.type("C", in: window)
             await InkIntegrationTests.settle(.milliseconds(200), in: window) { board.table[1, 2] == "C" }
             #expect(board.table[1, 2] == "C")
+            Self.click(CGPoint(x: 9, y: 33), in: window)
+            await InkIntegrationTests.settle(.milliseconds(300), in: window) { board.context?.selectionKind == .row(0) }
+            #expect(board.context?.selectionKind == .row(0))
+            #expect(board.context?.selection == NoteTableCellRange(NoteTableCell(row: 0, column: 0), NoteTableCell(row: 0, column: 3)))
+            Self.click(CGPoint(x: 65, y: 59), in: window)
+            await InkIntegrationTests.settle(.milliseconds(300), in: window) { board.context?.selectionKind == .cell }
+            let clicked = NoteTableCell(row: 1, column: 0)
+            #expect(board.context?.selectionKind == .cell)
+            #expect(board.context?.selection == NoteTableCellRange(clicked, clicked))
             #expect(NoteTableEditingContext.cellName(NoteTableCell(row: 1, column: 2)) == "C2")
             #expect(NoteTableEditingContext.columnName(26) == "AA")
             // The corner button ends editing.

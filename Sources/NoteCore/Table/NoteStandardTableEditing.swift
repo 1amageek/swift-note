@@ -4,7 +4,7 @@ import SwiftUI
 /// `NoteTableEditingContext`, after Keynote: the table, a ring around the focused cell,
 /// the editor over its text, a tap that focuses the cell under it, 8-point drag targets on
 /// the column and row borders, and outside the table a bar of column names above, a bar
-/// of row numbers to the leading side (a click focuses that column or row), a button at
+/// of row numbers to the leading side (a click selects that column or row), a button at
 /// their corner that ends editing, and − / + buttons after the last column and below the
 /// last row that remove the last one or add one. A drag across cells selects a range,
 /// tinted; a button below the trailing corner merges it, or unmerges the focused merged
@@ -34,7 +34,7 @@ public struct NoteStandardTableEditing: View {
         ZStack(alignment: .topLeading) {
             context.table
                 .overlay(alignment: .topLeading) {
-                    if context.selection.cellCount > context.range(of: focused).cellCount {
+                    if showsSelectionFill {
                         Rectangle()
                             .fill(ringColor.opacity(0.12))
                             .frame(width: selected.width, height: selected.height)
@@ -51,7 +51,7 @@ public struct NoteStandardTableEditing: View {
                 }
                 .contentShape(Rectangle())
                 .gesture(selectionDrag.exclusively(before: SpatialTapGesture().onEnded { value in
-                    context.focus(context.cell(at: value.location))
+                    context.selectCell(context.cell(at: value.location))
                 }))
             context.editor
                 .frame(width: textRect.width, height: textRect.height)
@@ -64,6 +64,23 @@ public struct NoteStandardTableEditing: View {
             // Each control is offset from the table's top-leading corner.
             ZStack(alignment: .topLeading) { headers }
         }
+    }
+
+    private var showsSelectionFill: Bool {
+        switch context.selectionKind {
+        case .row, .column: true
+        case .cell, .range: context.selection != context.range(of: context.focused)
+        }
+    }
+
+    private func isColumnSelected(_ column: Int) -> Bool {
+        if case .row = context.selectionKind { return false }
+        return (context.selection.firstColumn...context.selection.lastColumn).contains(column)
+    }
+
+    private func isRowSelected(_ row: Int) -> Bool {
+        if case .column = context.selectionKind { return false }
+        return (context.selection.firstRow...context.selection.lastRow).contains(row)
     }
 
     // MARK: - Headers and structure (Keynote-like)
@@ -79,17 +96,17 @@ public struct NoteStandardTableEditing: View {
         let edgesX = [0] + context.columnEdges, edgesY = [0] + context.rowEdges
         // Column names above the table.
         ForEach(widths.indices, id: \.self) { column in
-            Self.header(NoteTableEditingContext.columnName(column), isFocused: column == context.focused.column)
+            Self.header(NoteTableEditingContext.columnName(column), isSelected: isColumnSelected(column))
                 .frame(width: widths[column], height: bar)
                 .offset(x: edgesX[column], y: -(bar + gap))
-                .onTapGesture { context.focus(NoteTableCell(row: context.focused.row, column: column)) }
+                .onTapGesture { context.selectColumn(column) }
         }
         // Row numbers to the leading side.
         ForEach(heights.indices, id: \.self) { row in
-            Self.header(NoteTableEditingContext.rowName(row), isFocused: row == context.focused.row)
+            Self.header(NoteTableEditingContext.rowName(row), isSelected: isRowSelected(row))
                 .frame(width: bar, height: heights[row])
                 .offset(x: -(bar + gap), y: edgesY[row])
-                .onTapGesture { context.focus(NoteTableCell(row: row, column: context.focused.column)) }
+                .onTapGesture { context.selectRow(row) }
         }
         // The corner: ends editing, leaving the table selected.
         Button { context.endEditing() } label: {
@@ -145,12 +162,12 @@ public struct NoteStandardTableEditing: View {
             }
     }
 
-    private static func header(_ title: String, isFocused: Bool) -> some View {
+    private static func header(_ title: String, isSelected: Bool) -> some View {
         Text(title)
             .font(.system(size: 9))
             .foregroundStyle(.secondary)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(isFocused ? Color.secondary.opacity(0.25) : Color.secondary.opacity(0.08))
+            .background(isSelected ? Color.secondary.opacity(0.25) : Color.secondary.opacity(0.08))
             .overlay { Rectangle().strokeBorder(Color.secondary.opacity(0.35), lineWidth: 0.5) }
             .contentShape(Rectangle())
     }
