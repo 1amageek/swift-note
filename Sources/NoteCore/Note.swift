@@ -152,7 +152,8 @@ public struct Note<ID: Hashable & Sendable, Contents: NoteContent>: View where C
             },
             onEscape: { state.endEditing() },
             canPaste: { state.canPaste() },
-            onPaste: { state.paste() },
+            onPaste: { point in state.paste(at: point) },
+            onMenuPress: { _ in state.menuPress() },
             isEditing: (editing?.wrappedValue ?? nil) != nil,
             inputExtensions: inputExtensions,
             viewport: { state.viewport },
@@ -507,11 +508,14 @@ public struct Note<ID: Hashable & Sendable, Contents: NoteContent>: View where C
         return copy
     }
 
-    /// Takes the platform's paste action (Command-V, Edit › Paste) on the surface while it is
-    /// idle and nothing is edited (SPEC, Paste). `canPaste` says whether the app has something
-    /// to paste now (it decides whether Edit › Paste is enabled); `perform` pastes it. The note
-    /// does not read the pasteboard and emits no edit: what is pasted is the app's.
-    public func onNotePaste(canPaste: @escaping @MainActor () -> Bool, perform: @escaping @MainActor () -> Void) -> Note {
+    /// Takes the platform's paste action (Command-V, Edit › Paste, and on iOS the Paste of the
+    /// menu a long press on empty space opens) on the surface while it is idle and nothing is
+    /// edited (SPEC, Paste). `canPaste` says whether the app has something to paste now (it
+    /// decides whether Edit › Paste is enabled and whether the long-press menu opens);
+    /// `perform` pastes it, given the world point the paste was asked at (the long press's),
+    /// or nil when the paste has no place (Command-V, Edit › Paste). The note does not read
+    /// the pasteboard and emits no edit: what is pasted is the app's.
+    public func onNotePaste(canPaste: @escaping @MainActor () -> Bool, perform: @escaping @MainActor (CGPoint?) -> Void) -> Note {
         var copy = self
         copy.pasteHandling = NotePasteHandling(canPaste: canPaste, perform: perform)
         return copy

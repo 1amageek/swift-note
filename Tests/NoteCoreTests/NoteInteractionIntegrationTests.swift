@@ -55,7 +55,7 @@ extension WindowHostedTests {
             }
             .onNoteEdit { board.apply($0) }
             .onNoteInteraction { board.events.append($0) }
-            .onNotePaste(canPaste: { board.canPaste }, perform: { board.pastes += 1 })
+            .onNotePaste(canPaste: { board.canPaste }, perform: { _ in board.pastes += 1 })
         }
     }
 

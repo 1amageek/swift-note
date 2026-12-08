@@ -4,7 +4,7 @@ import UIKit
 
 /// iOS host view that turns two fingers into viewport input: they pan and zoom at once
 /// (Stage 2l).
-final class SurfaceHostView<Content: View>: UIView, UIGestureRecognizerDelegate {
+final class SurfaceHostView<Content: View>: UIView, UIGestureRecognizerDelegate, @MainActor UIEditMenuInteractionDelegate {
 
     var onPan: (@MainActor (CGSize) -> Void)?
     var onZoom: (@MainActor (CGFloat, CGPoint) -> Void)?
@@ -19,9 +19,19 @@ final class SurfaceHostView<Content: View>: UIView, UIGestureRecognizerDelegate 
     var onEscape: (@MainActor () -> Bool)?
     /// Whether the paste action is the note's now (SPEC, Paste).
     var canPaste: (@MainActor () -> Bool)?
-    /// The paste action reached the surface; true when the app pasted.
-    var onPaste: (@MainActor () -> Bool)?
+    /// The paste action reached the surface, with the point it was asked at (the long press
+    /// that opened the menu) or nil; true when the app pasted.
+    var onPaste: (@MainActor (CGPoint?) -> Bool)?
+    /// A press on empty space was held; true when the long-press menu opens (SPEC, Paste).
+    var onMenuPress: (@MainActor (CGPoint) -> Bool)?
     private let presses = PressObserver()
+    /// The fingers' long press that opens the menu with Paste (SPEC, Paste, P-4).
+    let menuPress = UILongPressGestureRecognizer()
+    private lazy var editMenu = UIEditMenuInteraction(delegate: self)
+    /// The held press that will open the menu when it is released.
+    private var heldMenuPoint: CGPoint?
+    /// The point of the press whose menu is open: a paste from it lands there (P-3).
+    private(set) var menuPoint: CGPoint?
     /// The last tap, for the double-tap distance (G-3).
     private var lastTap: CGPoint?
     let hosting: UIHostingController<Content>
@@ -74,6 +84,61 @@ final class SurfaceHostView<Content: View>: UIView, UIGestureRecognizerDelegate 
         presses.delegate = self
         presses.onBegan = { [weak self] touch, event in self?.pressBegan(touch, event) }
         addGestureRecognizer(presses)
+        // Fingers only: a Pencil held still is the app's (P-4).
+        menuPress.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.direct.rawValue)]
+        menuPress.cancelsTouchesInView = false
+        menuPress.delaysTouchesEnded = false
+        menuPress.addTarget(self, action: #selector(handleMenuPress(_:)))
+        menuPress.delegate = self
+        addGestureRecognizer(menuPress)
+        addInteraction(editMenu)
+    }
+
+    // MARK: - The long-press menu (SPEC, Paste)
+
+    /// Held: the note decides whether the menu opens (it then cancels the press's rectangle).
+    /// Released: the menu opens at the press, the surface first responder, so the system's
+    /// Paste is sent to it.
+    @objc func handleMenuPress(_ gesture: UILongPressGestureRecognizer) {
+        handleMenuPress(state: gesture.state, at: gesture.location(in: self))
+    }
+
+    func handleMenuPress(state: UIGestureRecognizer.State, at point: CGPoint) {
+        switch state {
+        case .began:
+            heldMenuPoint = onMenuPress?(point) == true ? point : nil
+        case .ended:
+            guard let point = heldMenuPoint else { return }
+            heldMenuPoint = nil
+            menuPoint = point
+            if !isFirstResponder { becomeFirstResponder() }
+            editMenu.presentEditMenu(with: UIEditMenuConfiguration(identifier: nil, sourcePoint: point))
+        case .cancelled, .failed:
+            heldMenuPoint = nil
+        default:
+            break
+        }
+    }
+
+    /// The menu keeps the system's Paste only: it is the surface's one action (SPEC, Paste).
+    func editMenuInteraction(_ interaction: UIEditMenuInteraction, menuFor configuration: UIEditMenuConfiguration, suggestedActions: [UIMenuElement]) -> UIMenu? {
+        UIMenu(children: Self.pasteOnly(suggestedActions))
+    }
+
+    /// A dismissed menu forgets its point: a later paste has no place (P-3).
+    func editMenuInteraction(_ interaction: UIEditMenuInteraction, willDismissMenuFor configuration: UIEditMenuConfiguration, animator: any UIEditMenuInteractionAnimating) {
+        animator.addCompletion { [weak self] in self?.menuPoint = nil }
+    }
+
+    /// The system's Paste command among `elements`, found inside their menus.
+    static func pasteOnly(_ elements: [UIMenuElement]) -> [UIMenuElement] {
+        elements.flatMap { element -> [UIMenuElement] in
+            if let command = element as? UICommand {
+                return command.action == #selector(UIResponderStandardEditActions.paste(_:)) ? [command] : []
+            }
+            if let menu = element as? UIMenu { return pasteOnly(menu.children) }
+            return []
+        }
     }
 
     // MARK: - Presses and keys (Stage 3g)
@@ -86,6 +151,8 @@ final class SurfaceHostView<Content: View>: UIView, UIGestureRecognizerDelegate 
         let point = touch.location(in: self)
         let count = Self.tapCount(touch.tapCount, at: point, previous: lastTap)
         lastTap = point
+        // A new press forgets the menu's point (P-3).
+        menuPoint = nil
         let flags = event?.modifierFlags ?? []
         onPress?(count, point, flags.contains(.shift) || flags.contains(.command))
         // Key commands are found from the first responder (G-1, G-2); a content's text
@@ -125,8 +192,11 @@ final class SurfaceHostView<Content: View>: UIView, UIGestureRecognizerDelegate 
         return super.canPerformAction(action, withSender: sender)
     }
 
+    /// A paste from the long-press menu lands at its press; any other has no place (P-3).
     override func paste(_ sender: Any?) {
-        _ = onPaste?()
+        let point = menuPoint
+        menuPoint = nil
+        _ = onPaste?(point)
     }
 
     @objc func deleteKey() {
@@ -165,6 +235,8 @@ final class SurfaceHostView<Content: View>: UIView, UIGestureRecognizerDelegate 
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
         // The press observer never recognizes; it only watches.
         if gestureRecognizer === presses { return true }
+        // The long press watches a press the surface's gesture already handles.
+        if gestureRecognizer === menuPress { return true }
         let ours: [UIGestureRecognizer?] = [pan, pinch]
         guard ours.contains(where: { $0 === gestureRecognizer }) else { return false }
         guard let view = other.view else { return false }

@@ -1161,9 +1161,12 @@ struct NoteSurface<ID: Hashable & Sendable>: View {
                     isPointerDown = true
                     return
                 }
+                // The press opened the long-press menu (SPEC, Paste): it acts on nothing more.
+                if isPointerDown, state.pressOpenedMenu { return }
                 if !isPointerDown {
                     isPointerDown = true
                     pressWasDoubleClick = false
+                    state.pressOpenedMenu = false
                     // T-3: with content interaction suspended a press acts on nothing.
                     guard configuration.allowsContentInteraction else { return }
                     press(at: value.startLocation, viewport: viewport)
@@ -1188,7 +1191,7 @@ struct NoteSurface<ID: Hashable & Sendable>: View {
                 // T-1: a press released without moving is a tap (unless it was the second
                 // press of a double click, reported as such).
                 let moved = hypot(value.translation.width, value.translation.height)
-                if moved < Self.tapSlop, !pressWasDoubleClick, !state.isViewportGestureActive, !state.isInputClaimed {
+                if moved < Self.tapSlop, !pressWasDoubleClick, !state.pressOpenedMenu, !state.isViewportGestureActive, !state.isInputClaimed {
                     let world = viewport.screenToWorld(value.startLocation)
                     state.tap(target(at: world, viewport: viewport), at: world)
                 }

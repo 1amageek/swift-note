@@ -58,7 +58,7 @@ extension WindowHostedTests {
             }
             .onNoteTap { tap in if tap.count == 2 { board.doubleClicks.append(tap) } }
             .onNoteEdit { board.edits.append($0) }
-            .onNotePaste(canPaste: { true }, perform: { board.pastes += 1 })
+            .onNotePaste(canPaste: { true }, perform: { _ in board.pastes += 1 })
         }
     }
 

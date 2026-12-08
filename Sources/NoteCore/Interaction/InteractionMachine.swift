@@ -409,14 +409,21 @@ struct InteractionMachine<ID: Hashable & Sendable> {
         return effects
     }
 
-    /// Delete key: one edit naming the present selected contents in data order (D-1, D-2).
-    /// Ignored while editing (the key belongs to the editor) and during an interaction.
-    ///
-    /// - Parameter presentInDataOrder: the given IDs that are present, in data order.
     /// Whether a paste may be taken now (P-1): idle and not editing.
     func acceptsPaste(editing: ID?) -> Bool {
         mode == .idle && editing == nil
     }
+
+    /// A press on empty space is in progress (SPEC, Paste, the long-press menu).
+    var isRectangle: Bool {
+        if case .rectangle = mode { return true }
+        return false
+    }
+
+    /// Delete key: one edit naming the present selected contents in data order (D-1, D-2).
+    /// Ignored while editing (the key belongs to the editor) and during an interaction.
+    ///
+    /// - Parameter presentInDataOrder: the given IDs that are present, in data order.
 
     func deleteSelection(selection: Set<ID>, editing: ID?, presentInDataOrder: (Set<ID>) -> [ID]) -> [Effect] {
         guard mode == .idle, editing == nil else { return [] }

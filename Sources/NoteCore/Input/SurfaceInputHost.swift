@@ -25,8 +25,11 @@ struct SurfaceInputHost<Content: View>: NSViewRepresentable {
     let onEscape: @MainActor () -> Bool
     /// Whether the paste action is the note's now (SPEC, Paste).
     let canPaste: @MainActor () -> Bool
-    /// The paste action reached the surface; returns true when the app pasted.
-    let onPaste: @MainActor () -> Bool
+    /// The paste action reached the surface, with the screen point it was asked at (the
+    /// long press's on iOS, else nil); returns true when the app pasted.
+    let onPaste: @MainActor (CGPoint?) -> Bool
+    /// A press on empty space was held (SPEC, Paste): iOS only, the Mac has no long-press menu.
+    let onMenuPress: @MainActor (CGPoint) -> Bool
     /// True while a content is edited; when it turns false the host resigns keyboard focus
     /// held inside it, so typing cannot reach an editor SwiftUI has not removed yet.
     let isEditing: Bool
@@ -106,8 +109,11 @@ struct SurfaceInputHost<Content: View>: UIViewRepresentable {
     let onEscape: @MainActor () -> Bool
     /// Whether the paste action is the note's now (SPEC, Paste).
     let canPaste: @MainActor () -> Bool
-    /// The paste action reached the surface; returns true when the app pasted.
-    let onPaste: @MainActor () -> Bool
+    /// The paste action reached the surface, with the screen point it was asked at (the
+    /// long press's on iOS, else nil); returns true when the app pasted.
+    let onPaste: @MainActor (CGPoint?) -> Bool
+    /// A press on empty space was held (iOS, SPEC, Paste): true when the menu opens.
+    let onMenuPress: @MainActor (CGPoint) -> Bool
     /// True while a content is edited; when it turns false the host ends text editing
     /// inside it.
     let isEditing: Bool
@@ -139,6 +145,7 @@ struct SurfaceInputHost<Content: View>: UIViewRepresentable {
         view.onEscape = onEscape
         view.canPaste = canPaste
         view.onPaste = onPaste
+        view.onMenuPress = onMenuPress
         let host = NoteInputHost(
             view: view, overlayView: view.overlayView, viewport: viewport, hitTest: hitTest, claimChanged: claimChanged
         )
@@ -157,6 +164,7 @@ struct SurfaceInputHost<Content: View>: UIViewRepresentable {
         uiView.onEscape = onEscape
         uiView.canPaste = canPaste
         uiView.onPaste = onPaste
+        uiView.onMenuPress = onMenuPress
         uiView.hosting.rootView = content
         uiView.setEditing(isEditing)
         context.coordinator.installer?.update(inputExtensions)

@@ -19,8 +19,9 @@ final class SurfaceHostingView<Content: View>: NSHostingView<Content> {
     var onPress: (@MainActor (Int, CGPoint, Bool) -> Void)?
     /// Whether the paste action is the note's now (SPEC, Paste).
     var canPaste: (@MainActor () -> Bool)?
-    /// The paste action reached the surface; true when the app pasted.
-    var onPaste: (@MainActor () -> Bool)?
+    /// The paste action reached the surface, with the screen point it was asked at (none on
+    /// macOS); true when the app pasted.
+    var onPaste: (@MainActor (CGPoint?) -> Bool)?
 
     override var acceptsFirstResponder: Bool { true }
 
@@ -32,7 +33,7 @@ final class SurfaceHostingView<Content: View>: NSHostingView<Content> {
     }
 
     @objc func paste(_ sender: Any?) {
-        _ = onPaste?()
+        _ = onPaste?(nil)
     }
 
     /// A click on the surface (not on the live editor, which is a subview and receives

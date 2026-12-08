@@ -67,6 +67,71 @@ struct NoteIOSInputTests {
         #expect(editing.value == nil)
     }
 
+    /// A note that pastes, with what it was asked to paste.
+    static func pastingNote(_ pasted: Box<[CGPoint?]>, canPaste: Box<Bool>) -> some View {
+        Note(selection: Binding<Set<String>>.constant([])) {
+            NoteContents([Item(id: "a", frame: CGRect(x: 10, y: 10, width: 50, height: 50))], frame: \.frame) { _ in Color.gray }
+        }
+        .onNotePaste(canPaste: { canPaste.value }, perform: { pasted.value.append($0) })
+    }
+
+    @Test("The paste action is the note's while it can paste, and pastes with no place (SPEC, Paste)")
+    func pasteAction() throws {
+        let pasted = Box<[CGPoint?]>([])
+        let canPaste = Box(true)
+        let (window, root) = Self.host(Self.pastingNote(pasted, canPaste: canPaste))
+        defer { window.isHidden = true }
+        let host = try #require(Self.surfaceHost(in: root))
+        let paste = #selector(UIResponderStandardEditActions.paste(_:))
+        #expect(host.canPerformAction(paste, withSender: nil))
+        host.paste(nil)
+        #expect(pasted.value == [nil])
+        canPaste.value = false
+        #expect(!host.canPerformAction(paste, withSender: nil), "nothing to paste: the action goes on up the chain")
+    }
+
+    @Test("The long-press menu: fingers only, alongside the surface's gestures; the system's Paste only; its paste lands at the press, a later one has no place (P-3, P-4)")
+    func menuPress() throws {
+        let pasted = Box<[CGPoint?]>([])
+        let canPaste = Box(true)
+        let (window, root) = Self.host(Self.pastingNote(pasted, canPaste: canPaste))
+        defer { window.isHidden = true }
+        let host = try #require(Self.surfaceHost(in: root))
+        #expect(host.menuPress.allowedTouchTypes == [NSNumber(value: UITouch.TouchType.direct.rawValue)])
+        #expect(host.gestureRecognizer(host.menuPress, shouldRecognizeSimultaneouslyWith: UIPanGestureRecognizer()))
+
+        // No press on empty space is in progress (no touch reached the note): the note keeps
+        // the menu closed.
+        host.handleMenuPress(state: .began, at: CGPoint(x: 200, y: 150))
+        host.handleMenuPress(state: .ended, at: CGPoint(x: 200, y: 150))
+        #expect(host.menuPoint == nil)
+
+        // The note opened the menu (its decision is PasteMenuPressTests'): released, the
+        // menu is at the press and the surface takes the system's Paste.
+        let decide = host.onMenuPress
+        host.onMenuPress = { _ in true }
+        defer { host.onMenuPress = decide }
+        host.handleMenuPress(state: .began, at: CGPoint(x: 200, y: 150))
+        #expect(host.menuPoint == nil, "the menu opens on release")
+        host.handleMenuPress(state: .ended, at: CGPoint(x: 201, y: 151))
+        #expect(host.menuPoint == CGPoint(x: 200, y: 150))
+        #expect(host.isFirstResponder)
+        host.paste(nil)
+        host.paste(nil)
+        #expect(pasted.value == [CGPoint(x: 200, y: 150), nil], "the world point of the press (zoom 1, no offset), then none")
+
+        host.handleMenuPress(state: .began, at: CGPoint(x: 50, y: 50))
+        host.handleMenuPress(state: .cancelled, at: CGPoint(x: 50, y: 50))
+        host.handleMenuPress(state: .ended, at: CGPoint(x: 50, y: 50))
+        #expect(host.menuPoint == nil, "a cancelled hold opens nothing")
+
+        let paste = UICommand(title: "Paste", action: #selector(UIResponderStandardEditActions.paste(_:)))
+        let copy = UICommand(title: "Copy", action: #selector(UIResponderStandardEditActions.copy(_:)))
+        let suggested: [UIMenuElement] = [UIMenu(children: [copy, UIMenu(children: [paste])]), UIAction(title: "Other") { _ in }]
+        let kept = SurfaceHostView<EmptyView>.pasteOnly(suggested)
+        #expect(kept.count == 1 && (kept.first as? UICommand)?.action == #selector(UIResponderStandardEditActions.paste(_:)))
+    }
+
     @Test("A second tap counts as a double tap only near the first (G-3)")
     func tapDistance() {
         typealias Host = SurfaceHostView<EmptyView>

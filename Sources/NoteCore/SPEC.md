@@ -449,12 +449,37 @@ NoteCore does not read the pasteboard and creates no content.
 - P-1: `perform` is called only while idle, not editing and not read-only, and only after
   `canPaste` answered true for that action.
 - P-2: NoteCore emits no edit and writes no selection for a paste.
+- P-3: `perform` is given the world point the person asked to paste at: the point of the
+  long press that opened the menu (below), nil for a paste with no place (Command-V, Edit ›
+  Paste). The app decides where a paste with no place goes.
+
+### The long-press menu (iOS, 2026-12-08)
+
+An iPad without a hardware keyboard has no Command-V and no Edit menu, so a long press on
+empty space opens the system edit menu with Paste. Paste is the system's own command, sent
+up the responder chain to the surface (`paste:`), so the app reads the pasteboard inside the
+system's paste action as with Command-V.
+
+| From | Event | Condition | Effects |
+|---|---|---|---|
+| rect (a press on empty space, one finger, not moved beyond UIKit's allowable movement) | held for the long-press duration | not editing, not read-only, no input extension claims the input, no viewport gesture, the app gave `onNotePaste` and its `canPaste` is true | the rectangle is cancelled (no selection written, `ended(committed: false)`); the release of that press is no tap; on release the edit menu opens at the press with the system's Paste only, the surface first responder |
+| rect | held | any condition false | nothing: the rectangle goes on |
+| (menu) | Paste chosen | `canPaste` (P-1) | `perform` with the press's world point (P-3) |
+| (menu) | dismissed, or any new press | — | the press's point is forgotten: a later paste has no place |
+
+- P-4: The long press is the fingers' only (`UITouch.TouchType.direct`): a Pencil held still
+  is the app's (ink), and a press on content, a connector, a port or a handle is not a
+  press on empty space, so a hold there moves or connects as before.
 
 | Contract | Evidence |
 |---|---|
 | A paste after a click calls `perform` once and emits no edit; with `canPaste` false the surface answers no paste, so Edit › Paste finds no target (macOS, the responder chain of a real window) | `NoteInteractionIntegrationTests.pasteAction` |
 | While a text is edited the text view is the paste target and `perform` is not called | `NoteTextIntegrationTests.pasteWhileEditing` |
-| iOS answers `canPerformAction(paste:)` and calls `perform` by the same rule | `SurfaceHostView` (compiled for iOS; not run on a device) |
+| iOS answers `canPerformAction(paste:)` and calls `perform` by the same rule | `NoteIOSInputTests.pasteAction` (simulator, real `Note` in a window; the action is called directly, as UIKit offers no key synthesis) |
+| A held press on empty space cancels the rectangle without a selection and marks its release no tap; on content, read-only, with the input claimed or nothing to paste it does nothing; P-3 points | `PasteMenuPressTests` (the surface state with its machine; platform-free) |
+| The pointer gesture acts on nothing more after the menu opened and reports no tap on release | `NoteSurface.pointerGesture` (read; no touch synthesis on iOS) |
+| The long-press recognizer is fingers only and recognizes with the surface's others; the menu keeps the system's Paste only; a menu paste gives the press's point, a later one none | `NoteIOSInputTests.menuPress` (simulator; UIKit offers no touch synthesis, so the recognizer's handler is called with its states) |
+| The system's Paste in the edit menu shows no paste prompt | not verified (no device run) |
 
 ---
 

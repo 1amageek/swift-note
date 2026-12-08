@@ -40,6 +40,9 @@ final class SurfaceState<ID: Hashable & Sendable> {
     @ObservationIgnored var isReadOnly = false
     /// The app's paste handling (`onNotePaste`), set by `Note`.
     @ObservationIgnored var pasteHandling: NotePasteHandling?
+    /// The current press opened the long-press menu: its moves and release act on nothing
+    /// and it is no tap. Reset when the next press begins.
+    @ObservationIgnored var pressOpenedMenu = false
     /// The user may pan and zoom (Stage 3c V-6), set by `Note` from its configuration.
     @ObservationIgnored var allowsPan = true
     @ObservationIgnored var allowsZoom = true
@@ -491,11 +494,24 @@ final class SurfaceState<ID: Hashable & Sendable> {
         return pasteHandling.canPaste()
     }
 
-    /// The paste action reached the surface: the app pastes when `canPaste()` holds (P-1).
+    /// The paste action reached the surface: the app pastes when `canPaste()` holds (P-1),
+    /// given the world point of `screenPoint`, the place the paste was asked at, or nil (P-3).
     /// NoteCore emits no edit (P-2). Returns whether the app was called.
-    func paste() -> Bool {
+    func paste(at screenPoint: CGPoint?) -> Bool {
         guard canPaste(), let pasteHandling else { return false }
-        pasteHandling.perform()
+        pasteHandling.perform(screenPoint.map { viewport.screenToWorld($0) })
+        return true
+    }
+
+    /// A press on empty space was held (SPEC, Paste, the long-press menu): when the menu may
+    /// open (nothing edited, not read-only, the input not claimed, no viewport gesture, the
+    /// app can paste), the rectangle is cancelled without a selection, the press's release is
+    /// no tap, and true is returned so the host opens the menu. Otherwise nothing changes.
+    func menuPress() -> Bool {
+        guard machine.isRectangle, editing == nil, !isReadOnly, !isInputClaimed, !isViewportGestureActive,
+              let pasteHandling, pasteHandling.canPaste() else { return false }
+        cancelInteraction()
+        pressOpenedMenu = true
         return true
     }
 
