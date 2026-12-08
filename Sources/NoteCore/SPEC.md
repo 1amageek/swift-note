@@ -1793,7 +1793,7 @@ Tables:
   UI (`NoteStandardTableEditing`), after Keynote: a focus ring, a tap focuses a cell,
   Tab / Shift-Tab / Return move the focus, Escape ends editing, border drag targets, and
   outside the table a bar of column names above and of row numbers to the leading side
-  (a click focuses that column or row), a corner button that ends editing, and − / +
+  (a click selects that column or row), a corner button that ends editing, and − / +
   buttons after the last column and below the last row.
 - UI-7: `NoteTable(content:font:style:focus:) { context in View }` replaces the editing UI.
   `NoteTableEditingContext` gives the layout (cell, text, column and row geometry in the
@@ -1821,7 +1821,7 @@ Tables:
 | UI-1 the standard layer keeps every earlier behavior: joint move, insert and removal by double click, connection drags from ports, rotated resize, tables, snapping, lock | the existing connector, rotation, resize, hierarchy and table window tests pass with the affordance views (two expectations changed by UI-4, below) |
 | UI-3 resize: refusals (absent, locked, another interaction, read-only), cancel without an edit, an edge resize, an edited content stops being edited; joints: no such joint, move, insert without a move is no edit, remove; connect: a non-connectable source is refused, a draft from a port to a target connects | `NoteAffordanceIntegrationTests.resizeActions`, `.jointAndConnectActions` |
 | UI-4 the decoration gets no idle ports; a double click on an insert handle is not a tap of the note | `NoteConnectorIntegrationTests.connectDrag`, `NoteInputIntegrationTests.taps` (changed from Stage 2h and 3d) |
-| UI-6 the standard table UI: double click, Tab, Return, Option-Return, Escape; a click focuses a cell; column names, + adds a column (the table refits), − removes the last row, a column header focuses its column, the corner ends editing; names A…AA | `NoteTableIntegrationTests.cellEditing`, `NoteTableUIIntegrationTests.standardClickFocus`, `.standardStructure` (real events on controls outside the table's frame) |
+| UI-6 the standard table UI: double click, Tab, Return, Option-Return, Escape; a click focuses a cell; column names, + adds a column (the table refits), − removes the last row, a column header selects its column and a row header its row (2026-12-08, PR #1; they focused them before), the corner ends editing; names A…AA | `NoteTableIntegrationTests.cellEditing`, `NoteTableUIIntegrationTests.standardClickFocus`, `.standardStructure` (real events on controls outside the table's frame) |
 | UI-7, UI-8 the app's table UI shows the focus its way (a yellow fill), its double click focuses, its Return moves right, the focus binding is read and set, the app's focus wins over the double-click point; column widths clamp | `NoteTableUIIntegrationTests.customUI`, `.appFocusFirst` |
 | UI-9 the table draws no selection | `NoteTableUIIntegrationTests.noSelectionInTable` (pixels) |
 | Mutants: the app layer ignored, resize ignoring lock or keeping editing, inserts dropped during a joint drag, remove doing nothing, connect ignoring connectability, the app's table UI, commands or focus binding ignored, the start point overriding the app's focus, no column minimum, a click not focusing in the standard table, structure changes not applied, column headers not focusing, wrong column names — 16 of 16 fail the tests | |
@@ -1904,7 +1904,8 @@ NoteTableContent
     merge(_:) -> Bool, unmerge(containing:) -> Bool, mergedRange(containing:)
 
 NoteTableEditingContext
-    selection: NoteTableCellRange, merges, range(of:)
+    selection: NoteTableCellRange, selectionKind: SelectionKind, merges, range(of:)
+    selectCell(_:), selectRow(_:), selectColumn(_:)
     extendSelection(to:), canMergeSelection, mergeSelection(), canUnmerge, unmerge()
 ```
 
@@ -1946,15 +1947,23 @@ NoteTableEditingContext
 - TE-2 Tab, Shift-Tab and Return skip covered cells: next and previous in reading order
   of the cells' anchors; below is the cell under the merge's last row, in the focused
   column.
-- TE-3 The selection is the rectangle from the focused cell to an extent cell, grown
-  until no merge crosses its border. Focusing a cell collapses it to that cell's merge
-  or the cell.
+- TE-3 A selection can be a cell, a rectangle from the focused cell to an extent cell,
+  a whole row or a whole column. It grows until no merge crosses its border. The
+  context reports the selection kind and, for a row or column, the requested index
+  clamped to the grid. Focusing a cell collapses the selection to that cell's merge
+  or the cell. Selecting a row or column moves text focus to its intersection with
+  the previously focused column or row if that cell can take focus. Holding cells
+  can be selected and preserve the current text focus. A cell, row or column selection
+  belongs to the focus it was made with: when the focus moves otherwise (the app's
+  focus binding, Tab, Return), it collapses to the focused cell's merge or the cell.
 - TE-4 `mergeSelection()` merges the selection when it is a valid new merge (TM-1,
   more than one cell) and focuses its anchor; `unmerge()` unmerges the focused merge.
-  Both change the content through the table's binding, as other edits do.
-- TE-5 The standard UI: a drag across cells selects the range; the selection is tinted;
-  a button below the table's trailing corner merges the selection, or unmerges the
-  focused merge.
+  The focused merge must be inside the selection. Both change the content through
+  the table's binding, as other edits do.
+- TE-5 The standard UI uses the context's actions. A click selects a cell, a drag
+  selects a range, and a header click selects a row or column. The selection is
+  highlighted. A button below the table's trailing corner merges the selection, or
+  unmerges the focused merge.
 
 ## Verification plan
 
@@ -1976,6 +1985,9 @@ Window tests with real events (macOS) for TE-5. iPad simulator: the unit tests.
 | TL-3 no grid line inside a merge; unmerged grids unchanged | `NoteTableMergeTests.gridSkipsMerges` |
 | TE-1..TE-4 navigation skips covered cells; selections grow through chained merges; the context merges a valid selection, refuses one cell, an existing merge and the header boundary, unmerges, focuses the anchor of a covered cell | `NoteTableMergeTests.navigation`, `.selectionGrows`, `.contextActions` |
 | TE-5 the standard UI: a drag selects (1, 0)…(2, 1), Merge merges it and typing goes to the merged cell, Unmerge splits it keeping the text | `NoteTableUIIntegrationTests.standardMerge` (real events, macOS; 3 runs) |
+| TE-3 (2026-12-08, PR #1) cell, row and column selections through the context: a row or column grows across the merges it crosses, an index is clamped, a row and column across the header boundary does not merge, a holding cell is selected while the focus stays, Unmerge only for a merge inside the selection | `NoteTableUIIntegrationTests.customSelection` (macOS) |
+| TE-3 (2026-12-08) a row or column selection collapses to the focused cell when the app moves the focus through its binding | `NoteTableUIIntegrationTests.appFocusCollapsesSelection` (red before: the row stayed selected) |
+| TE-5 (2026-12-08, PR #1) the standard UI: a column header selects its column, a row header its row, a click back on a cell selects the cell | `NoteTableUIIntegrationTests.standardStructure` (real events, macOS) |
 | Earlier table behavior unchanged | `NoteTableTests`, `NoteTableIntegrationTests`, `NoteTableUIIntegrationTests` (macOS); the package's non-window tests on the iPad simulator (176 + 25 + 7) |
 | Mutants: absorbing, covered writes, widening, text moving with the anchor, the header rule, covered text, the encoding, span growth, grid gaps, anchor hit test, Tab skipping, Return under the span, repeated growth, the header rule in the context, anchor focus, merged wrap width, the editor's identity, the drag, the Merge and Unmerge buttons — 20 of 20 fail the tests | |
 

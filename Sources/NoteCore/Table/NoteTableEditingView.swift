@@ -4,6 +4,8 @@ import SwiftUI
 /// editor, the layout, the grid size request and the row ports. It builds a
 /// `NoteTableEditingContext` and shows the table's editing UI with it.
 struct NoteTableEditingView: View {
+    private typealias SelectionTarget = NoteTableEditingContext.SelectionTarget
+
     @Binding var content: NoteTableContent
     let font: Font
     let style: NoteTableStyle
@@ -21,15 +23,45 @@ struct NoteTableEditingView: View {
     @Environment(\.noteEditingStartPoint) private var startPoint
     @Environment(\.noteEndEditing) private var endEditing
     @State private var localFocus: NoteTableCell?
-    /// The other corner of the selection; nil selects the focused cell (Stage 3j TE-3).
-    @State private var extent: NoteTableCell?
+    /// What the person selected, and the focus it was selected with: a cell, row or column
+    /// selection holds only while the focus stays there, so a focus the app moves through its
+    /// binding collapses it (TE-3). An extent has no focus of its own: a drag moves the focus
+    /// and sets the extent in one event, and the extent is from whatever cell is focused.
+    @State private var selectionTarget: (target: SelectionTarget, focus: NoteTableCell?)?
 
     private var focused: NoteTableCell? { focus?.wrappedValue ?? localFocus }
 
-    /// Focuses a cell and collapses the selection to it.
-    private func setFocus(_ cell: NoteTableCell) {
-        extent = nil
+    /// Focuses a cell; ordinary focus moves collapse the selection to it.
+    private func setFocus(_ cell: NoteTableCell, selection: SelectionTarget? = nil) {
+        selectionTarget = selection.map { ($0, cell) }
         if let focus { focus.wrappedValue = cell } else { localFocus = cell }
+    }
+
+    private func select(_ target: SelectionTarget, in layout: NoteTableLayout, focused cell: NoteTableCell) {
+        let preferred: NoteTableCell
+        let selection: SelectionTarget?
+        switch target {
+        case .cell(let cell):
+            preferred = cell
+            selection = nil
+        case .extent:
+            // A drag can move focus and set its extent in the same event.
+            selectionTarget = (target, nil)
+            return
+        case .row(let row):
+            preferred = NoteTableCell(row: row, column: cell.column)
+            selection = target
+        case .column(let column):
+            preferred = NoteTableCell(row: cell.row, column: column)
+            selection = target
+        }
+        let anchor = layout.range(of: preferred).anchor
+        // TS-8: a holding cell can be selected while text focus stays where it is.
+        if layout.held[anchor] == nil {
+            setFocus(anchor, selection: selection)
+        } else {
+            selectionTarget = (target, cell)
+        }
     }
 
     var body: some View {
@@ -40,9 +72,10 @@ struct NoteTableEditingView: View {
         // TS-8: a focus on a holding cell means the next one that takes text.
         let wanted = (focused ?? NoteTableCell(row: 0, column: 0)).clamped(rows: rows, columns: columns)
         let cell = layout.focusable(wanted) ?? layout.range(of: wanted).anchor
-        let selection = extent.map { layout.expanded(NoteTableCellRange(cell, $0.clamped(rows: rows, columns: columns))) }
-            ?? layout.range(of: cell)
-        ui(context(layout: layout, cell: cell, selection: selection))
+        // A selection made with another focus is stale: the app moved the focus.
+        let current = selectionTarget.flatMap { $0.focus == nil || $0.focus == cell ? $0.target : nil }
+        let (kind, range) = (current ?? .cell(cell)).resolve(in: layout, focused: cell)
+        ui(context(layout: layout, cell: cell, selection: range, kind: kind))
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             .onAppear {
                 // UI-8: the app's focus wins; otherwise the cell under the double click.
@@ -66,7 +99,9 @@ struct NoteTableEditingView: View {
             }
     }
 
-    private func context(layout: NoteTableLayout, cell: NoteTableCell, selection: NoteTableCellRange) -> NoteTableEditingContext {
+    private func context(
+        layout: NoteTableLayout, cell: NoteTableCell, selection: NoteTableCellRange, kind: NoteTableEditingContext.SelectionKind
+    ) -> NoteTableEditingContext {
         let scheme = colorScheme
         let endEditing = endEditing
         // Built twice: the editor's commands need the context they are part of.
@@ -75,6 +110,7 @@ struct NoteTableEditingView: View {
                 layout: layout,
                 focused: cell,
                 selection: selection,
+                selectionKind: kind,
                 table: AnyView(Canvas { context, _ in layout.draw(in: &context, scheme: scheme, skipping: cell, showsHeld: true) }),
                 editor: editor,
                 // TS-8: a click on a holding cell keeps the focus where it is.
@@ -98,14 +134,10 @@ struct NoteTableEditingView: View {
                         if content.merge(range) { setFocus(range.anchor) }
                     case .unmerge(let cell):
                         content.unmerge(containing: cell)
-                        extent = nil
+                        selectionTarget = nil
                     }
                 },
-                // The focus may have changed in the same gesture event, so the extent is
-                // kept as given; an extent on the focused cell selects that cell.
-                extentHandler: { target in
-                    extent = target
-                }
+                selectionHandler: { target in select(target, in: layout, focused: cell) }
             )
         }
         let base = make(editor: AnyView(EmptyView()))
