@@ -2372,9 +2372,10 @@ side by side like the row buttons.
 - TP-5 Its corner selects the table on a tap (TP-2, TP-3) and moves it on a drag (TT-7); while
   the table is selected every column name and row number shows selected, and the tint covers
   the table.
-- TP-6 The column buttons stand one above the other to the right of the table, the first beside
-  the column bar (the direction a column is added, as the row buttons stand side by side below
-  the row bar, where a row is added).
+- TP-6 The column buttons stand side by side to the right of the column bar, the row buttons one
+  above the other below the row bar (2026-12-08, the person, on the first version, which had
+  the column buttons one above the other and the row buttons side by side: "逆だろ"; chose to
+  swap the directions and keep the places).
 
 Supersedes: TT-7's "the corner … no longer ends editing on a click" (a click now selects the
 table); Stage 3i UI-6's sizes of the bars and buttons.

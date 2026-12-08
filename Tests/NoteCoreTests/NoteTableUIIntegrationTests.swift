@@ -285,14 +285,15 @@ extension WindowHostedTests {
             await InkIntegrationTests.settle(.milliseconds(400), in: window) { board.editing == "table" }
             // The table is at (20, 20), 270 x 78, at zoom 1; the column bar is 22 points thick,
             // 4 points above it (y -6...16), the row bar 4 points to its leading side
-            // (x -6...16). The column buttons stand one above the other to the right of the
-            // table at x 294...322 (TP-6): − y -6...22, + y 22...50.
-            Self.click(CGPoint(x: 308, y: 36), in: window)
+            // (x -6...16). The column buttons stand side by side to the right of the column bar
+            // at y -6...22 (TP-6): − x 294...322, + x 322...350.
+            Self.click(CGPoint(x: 336, y: 8), in: window)
             await InkIntegrationTests.settle(.milliseconds(300), in: window) { board.table.columnCount == 4 }
             #expect(board.table.columnCount == 4, "+ added a column")
             await InkIntegrationTests.settle(.milliseconds(300), in: window) { board.frame.width == 360 }
             #expect(board.frame.width == 360, "the table refit")
-            // The row buttons stand side by side below the row bar at y 102...130: − at x -6...22.
+            // The row buttons stand one above the other below the row bar at x -6...22: − at
+            // y 102...130.
             Self.click(CGPoint(x: 9, y: 116), in: window)
             await InkIntegrationTests.settle(.milliseconds(300), in: window) { board.table.rowCount == 2 }
             #expect(board.table.rowCount == 2, "− removed the last row")
@@ -346,12 +347,12 @@ extension WindowHostedTests {
             // The table, (20, 20) 270 x 78 in the world, is at (50, 50) 135 x 39 on the screen.
             Base.doubleClick(CGPoint(x: 100, y: 65), in: window)
             await InkIntegrationTests.settle(.milliseconds(400), in: window) { board.editing == "table" }
-            // On the screen the column buttons are 28 points at x 189...217: − y 24...52,
-            // + y 52...80. At the table's own size they would be 7 points.
-            Self.click(CGPoint(x: 203, y: 72), in: window)
+            // On the screen the column buttons are 28 points at y 24...52: − x 189...217,
+            // + x 217...245. At the table's own size they would be 7 points.
+            Self.click(CGPoint(x: 236, y: 38), in: window)
             await InkIntegrationTests.settle(.milliseconds(300), in: window) { board.table.columnCount == 4 }
             #expect(board.table.columnCount == 4, "the column + at its screen size")
-            // The row buttons below the row bar: − x 24...52, y 93...121.
+            // The row buttons below the row bar, one above the other: − x 24...52, y 93...121.
             Self.click(CGPoint(x: 30, y: 115), in: window)
             await InkIntegrationTests.settle(.milliseconds(300), in: window) { board.table.rowCount == 2 }
             #expect(board.table.rowCount == 2, "the row − at its screen size")

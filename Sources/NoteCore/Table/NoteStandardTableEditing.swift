@@ -7,8 +7,8 @@ import SwiftUI
 /// table a bar of column names above, a bar of row numbers to the leading side (a click
 /// selects that column or row), a corner where they meet that selects the table on a tap
 /// and moves it on a drag, and − / + buttons that remove the last column or row or add one:
-/// the column's one above the other to the right of the table, the row's side by side below
-/// it (Stage 3p). The controls keep their size on the screen at any zoom (TP-4). A drag across cells selects a range, tinted; a button below the trailing corner
+/// the column's side by side to the right of the column bar, the row's one above the other
+/// below the row bar (Stage 3p). The controls keep their size on the screen at any zoom (TP-4). A drag across cells selects a range, tinted; a button below the trailing corner
 /// merges it, or unmerges the active merged cell (Stage 3j TE-5). Only a double tap edits
 /// text: selecting never does.
 public struct NoteStandardTableEditing: View {
@@ -150,17 +150,17 @@ public struct NoteStandardTableEditing: View {
             .contentShape(Rectangle())
             .noteDragRegion(onTap: { context.selectTable() })
             .offset(x: -(bar + gap), y: -(bar + gap))
-        // Columns: remove the last, add one after it; one above the other to the right of
-        // the table, the first beside the column bar (TP-6).
+        // Columns: remove the last, add one after it; side by side to the right of the
+        // column bar (TP-6).
         Self.stepper(
             remove: { context.removeColumn(context.columns - 1) }, add: { context.insertColumn(at: context.columns) },
-            color: ringColor, canRemove: context.columns > 1, axis: .vertical, metrics: metrics
+            color: ringColor, canRemove: context.columns > 1, axis: .horizontal, metrics: metrics
         )
         .offset(x: size.width + gap, y: -(bar + gap))
-        // Rows: remove the last, add one below it; side by side below the row bar.
+        // Rows: remove the last, add one below it; one above the other below the row bar.
         Self.stepper(
             remove: { context.removeRow(context.rows - 1) }, add: { context.insertRow(at: context.rows) },
-            color: ringColor, canRemove: context.rows > 1, axis: .horizontal, metrics: metrics
+            color: ringColor, canRemove: context.rows > 1, axis: .vertical, metrics: metrics
         )
         .offset(x: -(bar + gap), y: size.height + gap)
         // Merge the selection, or unmerge the focused merged cell.
