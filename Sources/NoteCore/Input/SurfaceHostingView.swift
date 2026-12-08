@@ -94,6 +94,17 @@ final class SurfaceHostingView<Content: View>: NSHostingView<Content> {
         }
     }
 
+    private var keysRevision = 0
+
+    /// Takes keyboard focus from a view inside this host when `revision` is new (Stage 3o
+    /// TT-6): the edited content's text input went away, and its keys are the note's again.
+    func takeKeys(revision: Int) {
+        guard revision != keysRevision else { return }
+        keysRevision = revision
+        guard let window, window.firstResponder !== self else { return }
+        window.makeFirstResponder(self)
+    }
+
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool {
         SurfaceHostingTesting.acceptsFirstMouse || super.acceptsFirstMouse(for: event)
     }

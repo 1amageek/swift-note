@@ -241,6 +241,21 @@ struct InteractionMachineTests {
         #expect(machine.doubleClick("c", isEditable: false, selection: app.selection, editing: app.editing).isEmpty)
     }
 
+    @Test("A plain tap edits a content declared editsOnTap and selects only it; an additive tap or one that leaves others selected does not (Stage 3o TT-1)", .timeLimit(.minutes(1)))
+    func tapEdits() {
+        let machine = Machine()
+        var app = App()
+        app.selection = ["a"]
+        _ = app.apply(machine.tapEdit("a", isAdditive: false, selection: app.selection, editing: app.editing))
+        #expect(app.editing == "a" && app.selection == ["a"])
+        #expect(machine.tapEdit("a", isAdditive: false, selection: ["a"], editing: "a").isEmpty, "already edited")
+        #expect(machine.tapEdit("a", isAdditive: true, selection: ["a"], editing: nil).isEmpty, "Shift or Command")
+        #expect(machine.tapEdit("a", isAdditive: false, selection: ["a", "b"], editing: nil).isEmpty, "others selected")
+        var unbound = App()
+        _ = unbound.apply(machine.tapEdit("a", isAdditive: false, selection: [], editing: nil))
+        #expect(unbound.editing == "a" && unbound.selection == ["a"], "a note without a selection binding")
+    }
+
     @Test("Every press ends editing before acting (E-3)", .timeLimit(.minutes(1)))
     func pressEndsEditing() {
         var app = App()

@@ -257,10 +257,10 @@ struct NoteTableMergeTests {
         var focused: [NoteTableCell] = []
         func context(focus: NoteTableCell, selection: NoteTableCellRange) -> NoteTableEditingContext {
             NoteTableEditingContext(
-                layout: layout, focused: focus, selection: selection, selectionKind: .range,
-                table: AnyView(EmptyView()), editor: AnyView(EmptyView()),
+                layout: layout, focused: focus, selection: selection, selectionKind: .range, isEditingText: false,
+                table: AnyView(EmptyView()), editor: AnyView(EmptyView()), pressCount: { 1 },
                 focusHandler: { focused.append($0) }, columnHandler: { _, _ in }, rowHandler: { _, _ in }, endHandler: {},
-                structureHandler: { changes.append($0) }, selectionHandler: { _ in }
+                structureHandler: { changes.append($0) }, selectionHandler: { _ in }, textHandler: { _ in }
             )
         }
         #expect(!context(focus: Self.cell(2, 0), selection: Self.range(2, 0, 2, 0)).canMergeSelection, "one cell")

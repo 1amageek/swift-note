@@ -522,6 +522,9 @@ struct NoteSurface<ID: Hashable & Sendable>: View {
         let (contentSource, offset) = source(position)
         let state = state
         let isEdited = editing == id
+        let startTapCount: Int? = isEdited && state.editingStart?.id == id ? state.editingStart?.count : nil
+        let pressCount: (@MainActor @Sendable () -> Int)? = isEdited ? { @MainActor [state] in state.lastPressCount } : nil
+        let returnKeys: (@MainActor @Sendable () -> Void)? = isEdited ? { @MainActor [state] in state.returnKeys() } : nil
         let isVisible = presentation?.isVisible ?? true
         let takesInput = presentation?.takesInput ?? isEdited
         let host = LiveHost(
@@ -544,6 +547,9 @@ struct NoteSurface<ID: Hashable & Sendable>: View {
                 state.declareSlots(id, slots: list, size: size)
             })
             .environment(\.noteEditingStartPoint, isEdited && state.editingStart?.id == id ? state.editingStart?.point : nil)
+            .environment(\.noteEditingStartTapCount, startTapCount)
+            .environment(\.notePressCount, pressCount)
+            .environment(\.noteReturnKeys, returnKeys)
             .environment(\.noteEndEditing, NoteEndEditingAction { state.endEditing() })
             .environment(\.noteDragRegionReport, { [regions = state.dragRegions] rect in regions.report(id, rect) })
             // Native views render at the zoomed resolution; posters stay at the display's.
@@ -559,6 +565,14 @@ struct NoteSurface<ID: Hashable & Sendable>: View {
             #if os(macOS)
             .onExitCommand { if isEdited { state.endEditing() } }
             #endif
+    }
+
+    /// Whether a tap on `target` edits it (Stage 3o TT-1): an editable, unpinned content
+    /// declared `editsOnTap`.
+    private func editsOnTap(_ target: NoteTap<ID>.Target) -> Bool {
+        guard case .content(let id) = target, let position = index.positionByID[id], !index.isPinned(position) else { return false }
+        let (contentSource, offset) = source(position)
+        return contentSource.isEditable(at: offset) && contentSource.editsOnTap(at: offset)
     }
 
     private func doubleClick(at screenPoint: CGPoint, viewport: Viewport) {
@@ -1220,12 +1234,19 @@ struct NoteSurface<ID: Hashable & Sendable>: View {
                 // T-1: a press released without moving is a tap (unless it was the second
                 // press of a double click, reported as such).
                 let moved = hypot(value.translation.width, value.translation.height)
+                var tapped: (target: NoteTap<ID>.Target, world: CGPoint)?
                 if moved < Self.tapSlop, !pressWasDoubleClick, !state.pressOpenedMenu, !state.isViewportGestureActive, !state.isInputClaimed {
                     let world = viewport.screenToWorld(value.startLocation)
-                    state.tap(target(at: world, viewport: viewport), at: world)
+                    let target = target(at: world, viewport: viewport)
+                    state.tap(target, at: world)
+                    tapped = (target, world)
                 }
                 movePointer(to: value.location, viewport: viewport)
                 releasePointer()
+                // Stage 3o TT-1: once the press is released and the selection settled.
+                if let tapped, editsOnTap(tapped.target) {
+                    state.tapEdit(tapped.target, at: tapped.world)
+                }
             }
     }
 

@@ -3,8 +3,11 @@ import SwiftUI
 /// What a table's editing UI knows and can do (Stage 3i UI-7, Stage 3j). Geometry is in
 /// the table's coordinates: the editing UI fills the table, top-leading at (0, 0).
 ///
-/// Focus identifies the cell's text editor. Selection identifies the cells targeted by
-/// table actions, including range, row and column selections.
+/// The active cell (`focused`) is where selections start and Tab, Shift-Tab and Return move
+/// from. Selection identifies the cells targeted by table actions, including range, row and
+/// column selections. Whether the active cell's text is edited is a third state
+/// (`isEditingText`, Stage 3o TT-3): selecting never starts it; a double tap or `editText`
+/// does.
 @MainActor
 public struct NoteTableEditingContext {
     /// The action that defines the selection. Row and column indices are zero-based;
@@ -17,22 +20,28 @@ public struct NoteTableEditingContext {
     }
 
     let layout: NoteTableLayout
-    /// The focused cell, whose text the editor edits: a merge's anchor or an unmerged cell.
+    /// The active cell: a merge's anchor or an unmerged cell. Its text is edited while
+    /// `isEditingText`.
     public let focused: NoteTableCell
     /// The selected cells, expanded to include every merge they touch.
     public let selection: NoteTableCellRange
     public let selectionKind: SelectionKind
-    /// The table drawn without the focused cell's text: grid, fills and the other cells.
+    /// Whether the active cell's text is edited (TT-3).
+    public let isEditingText: Bool
+    /// The table: grid, fills and cells, without the active cell's text while it is edited.
     public let table: AnyView
-    /// The text editor of the focused cell, to place over its text rectangle (or anywhere);
-    /// its Escape, Tab, Shift-Tab and Return go to the table's `commands`.
+    /// The text editor of the active cell while `isEditingText`, to place over its text
+    /// rectangle (or anywhere); an empty view otherwise. Its Escape, Tab, Shift-Tab and Return
+    /// go to the table's `commands`.
     public let editor: AnyView
+    let pressCountProvider: () -> Int
     let focusHandler: (NoteTableCell) -> Void
     let columnHandler: (Int, CGFloat) -> Void
     let rowHandler: (Int, CGFloat) -> Void
     let endHandler: () -> Void
     let structureHandler: (Structure) -> Void
     let selectionHandler: (SelectionTarget) -> Void
+    let textHandler: (NoteTableCell?) -> Void
 
     enum SelectionTarget {
         case cell(NoteTableCell)
@@ -65,6 +74,31 @@ public struct NoteTableEditingContext {
     enum Structure {
         case insertRow(Int), removeRow(Int), insertColumn(Int), removeColumn(Int)
         case merge(NoteTableCellRange), unmerge(NoteTableCell)
+    }
+
+    init(
+        layout: NoteTableLayout, focused: NoteTableCell, selection: NoteTableCellRange, selectionKind: SelectionKind,
+        isEditingText: Bool, table: AnyView, editor: AnyView, pressCount: @escaping () -> Int,
+        focusHandler: @escaping (NoteTableCell) -> Void, columnHandler: @escaping (Int, CGFloat) -> Void,
+        rowHandler: @escaping (Int, CGFloat) -> Void, endHandler: @escaping () -> Void,
+        structureHandler: @escaping (Structure) -> Void, selectionHandler: @escaping (SelectionTarget) -> Void,
+        textHandler: @escaping (NoteTableCell?) -> Void
+    ) {
+        self.layout = layout
+        self.focused = focused
+        self.selection = selection
+        self.selectionKind = selectionKind
+        self.isEditingText = isEditingText
+        self.table = table
+        self.editor = editor
+        self.pressCountProvider = pressCount
+        self.focusHandler = focusHandler
+        self.columnHandler = columnHandler
+        self.rowHandler = rowHandler
+        self.endHandler = endHandler
+        self.structureHandler = structureHandler
+        self.selectionHandler = selectionHandler
+        self.textHandler = textHandler
     }
 
     /// The smallest column width and row height the context sets.
@@ -101,30 +135,49 @@ public struct NoteTableEditingContext {
     /// The cell below the focused cell or merge (Return); it stays in the last row.
     public var below: NoteTableCell { layout.below(focused) }
 
-    /// Focuses a cell (clamped into the table; a covered cell focuses its merge's anchor)
-    /// and collapses the selection to it.
+    /// Makes a cell the active one (clamped into the table; a covered cell means its merge's
+    /// anchor) and collapses the selection to it. Text editing stays as it is: Tab from an
+    /// edited cell edits the next one (TT-4).
     public func focus(_ cell: NoteTableCell) {
         focusHandler(layout.range(of: cell.clamped(rows: rows, columns: columns)).anchor)
     }
 
-    /// Selects a cell or its whole merge. Moves text focus to its anchor if it can take focus.
+    /// Makes a cell the active one and edits its text (TT-3): its editor takes the keyboard.
+    /// A holding cell's text is edited in the next cell that takes text.
+    public func editText(_ cell: NoteTableCell) {
+        textHandler(layout.range(of: cell.clamped(rows: rows, columns: columns)).anchor)
+    }
+
+    /// Stops editing text; the selection and the active cell stay (TT-3).
+    public func endTextEditing() { textHandler(nil) }
+
+    /// The system's click or tap count of the latest press on the note, read when a tap
+    /// ends: 2 or more is a double click or double tap (Stage 3o TT-2). The system decides
+    /// the interval and the distance.
+    public var pressCount: Int { pressCountProvider() }
+
+    /// Selects a cell or its whole merge and makes its anchor the active cell if it can take
+    /// text. Ends text editing (TT-4).
     public func selectCell(_ cell: NoteTableCell) {
         selectionHandler(.cell(cell.clamped(rows: rows, columns: columns)))
     }
 
-    /// Selects the whole row (index clamped into the table) and any merges it touches.
-    /// Moves text focus to the cell in that row in the focused column if it can take focus.
+    /// Selects the whole row (index clamped into the table) and any merges it touches. Makes
+    /// the cell in that row in the active column the active cell if it can take text. Ends
+    /// text editing (TT-4).
     public func selectRow(_ row: Int) {
         selectionHandler(.row(min(max(0, row), rows - 1)))
     }
 
-    /// Selects the whole column (index clamped into the table) and any merges it touches.
-    /// Moves text focus to the cell in that column in the focused row if it can take focus.
+    /// Selects the whole column (index clamped into the table) and any merges it touches. Makes
+    /// the cell in that column in the active row the active cell if it can take text. Ends
+    /// text editing (TT-4).
     public func selectColumn(_ column: Int) {
         selectionHandler(.column(min(max(0, column), columns - 1)))
     }
 
-    /// Selects the range from the focused cell to `cell` (clamped into the table).
+    /// Selects the range from the active cell to `cell` (clamped into the table). Ends text
+    /// editing (TT-4).
     public func extendSelection(to cell: NoteTableCell) {
         selectionHandler(.extent(cell.clamped(rows: rows, columns: columns)))
     }

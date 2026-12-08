@@ -1,8 +1,9 @@
 import SwiftUI
 
-/// The editing state of `NoteTable` (Stage 3i UI-6, UI-7): the focused cell, its TextKit 2
-/// editor, the layout, the grid size request and the row ports. It builds a
-/// `NoteTableEditingContext` and shows the table's editing UI with it.
+/// The editing state of `NoteTable` (Stage 3i UI-6, UI-7, Stage 3o): the active cell, what is
+/// selected, whether the active cell's text is edited (its TextKit 2 editor), the layout, the
+/// grid size request and the row ports. It builds a `NoteTableEditingContext` and shows the
+/// table's editing UI with it.
 struct NoteTableEditingView: View {
     private typealias SelectionTarget = NoteTableEditingContext.SelectionTarget
 
@@ -21,6 +22,9 @@ struct NoteTableEditingView: View {
     @Environment(\.noteContentPorts) private var declarePorts
     @Environment(\.noteContentSlots) private var declareSlots
     @Environment(\.noteEditingStartPoint) private var startPoint
+    @Environment(\.noteEditingStartTapCount) private var startTapCount
+    @Environment(\.notePressCount) private var pressCount
+    @Environment(\.noteReturnKeys) private var returnKeys
     @Environment(\.noteEndEditing) private var endEditing
     @State private var localFocus: NoteTableCell?
     /// What the person selected, and the focus it was selected with: a cell, row or column
@@ -28,6 +32,9 @@ struct NoteTableEditingView: View {
     /// binding collapses it (TE-3). An extent has no focus of its own: a drag moves the focus
     /// and sets the extent in one event, and the extent is from whatever cell is focused.
     @State private var selectionTarget: (target: SelectionTarget, focus: NoteTableCell?)?
+    /// Whether the active cell's text is edited (Stage 3o TT-3): only a double click or
+    /// `editText` starts it; selecting ends it.
+    @State private var isEditingText = false
 
     private var focused: NoteTableCell? { focus?.wrappedValue ?? localFocus }
 
@@ -38,6 +45,8 @@ struct NoteTableEditingView: View {
     }
 
     private func select(_ target: SelectionTarget, in layout: NoteTableLayout, focused cell: NoteTableCell) {
+        // TT-4: selecting is not editing text.
+        isEditingText = false
         let preferred: NoteTableCell
         let selection: SelectionTarget?
         switch target {
@@ -75,14 +84,20 @@ struct NoteTableEditingView: View {
         // A selection made with another focus is stale: the app moved the focus.
         let current = selectionTarget.flatMap { $0.focus == nil || $0.focus == cell ? $0.target : nil }
         let (kind, range) = (current ?? .cell(cell)).resolve(in: layout, focused: cell)
-        ui(context(layout: layout, cell: cell, selection: range, kind: kind))
+        ui(context(layout: layout, cell: cell, selection: range, kind: kind, editsText: isEditingText))
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             .onAppear {
-                // UI-8: the app's focus wins; otherwise the cell under the double click.
+                // UI-8: the app's focus wins; otherwise the cell under the double click or tap.
                 if focused == nil {
                     let start = startPoint.map { layout.cell(at: $0) } ?? NoteTableCell(row: 0, column: 0)
                     setFocus(layout.focusable(start) ?? start)
                 }
+                // TT-5: only a double click starts editing the text.
+                isEditingText = (startTapCount ?? 0) >= 2
+            }
+            .onChange(of: isEditingText) { _, editsText in
+                // TT-6: without a cell editor the table's keys are the note's (Escape).
+                if !editsText { returnKeys?() }
             }
             .onDisappear {
                 // UI-8: the binding is the focused cell while the table is edited.
@@ -100,10 +115,12 @@ struct NoteTableEditingView: View {
     }
 
     private func context(
-        layout: NoteTableLayout, cell: NoteTableCell, selection: NoteTableCellRange, kind: NoteTableEditingContext.SelectionKind
+        layout: NoteTableLayout, cell: NoteTableCell, selection: NoteTableCellRange, kind: NoteTableEditingContext.SelectionKind,
+        editsText: Bool
     ) -> NoteTableEditingContext {
         let scheme = colorScheme
         let endEditing = endEditing
+        let pressCount = pressCount
         // Built twice: the editor's commands need the context they are part of.
         func make(editor: AnyView) -> NoteTableEditingContext {
             NoteTableEditingContext(
@@ -111,8 +128,10 @@ struct NoteTableEditingView: View {
                 focused: cell,
                 selection: selection,
                 selectionKind: kind,
-                table: AnyView(Canvas { context, _ in layout.draw(in: &context, scheme: scheme, skipping: cell, showsHeld: true) }),
+                isEditingText: editsText,
+                table: AnyView(Canvas { context, _ in layout.draw(in: &context, scheme: scheme, skipping: editsText ? cell : nil, showsHeld: true) }),
                 editor: editor,
+                pressCount: { pressCount?() ?? 1 },
                 // TS-8: a click on a holding cell keeps the focus where it is.
                 focusHandler: { if layout.held[$0] == nil { setFocus($0) } },
                 columnHandler: { column, width in
@@ -131,16 +150,27 @@ struct NoteTableEditingView: View {
                     case .insertColumn(let index): content.insertColumn(at: index)
                     case .removeColumn(let index): content.removeColumn(at: index)
                     case .merge(let range):
+                        isEditingText = false
                         if content.merge(range) { setFocus(range.anchor) }
                     case .unmerge(let cell):
+                        isEditingText = false
                         content.unmerge(containing: cell)
                         selectionTarget = nil
                     }
                 },
-                selectionHandler: { target in select(target, in: layout, focused: cell) }
+                selectionHandler: { target in select(target, in: layout, focused: cell) },
+                textHandler: { target in
+                    // TT-3: a cell's text is edited where it can take text (TS-8).
+                    guard let target else { isEditingText = false; return }
+                    guard let editable = layout.focusable(target) else { return }
+                    setFocus(editable)
+                    isEditingText = true
+                }
             )
         }
         let base = make(editor: AnyView(EmptyView()))
+        // TT-3: no editor while no text is edited.
+        guard editsText else { return base }
         let commands = commands
         let editor = NoteTextEditor(
             text: Binding(get: { content[cell.row, cell.column] }, set: { content[cell.row, cell.column] = $0 }),

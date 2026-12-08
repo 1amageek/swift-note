@@ -155,6 +155,7 @@ public struct Note<ID: Hashable & Sendable, Contents: NoteContent>: View where C
             onPaste: { point in state.paste(at: point) },
             onMenuPress: { _ in state.menuPress() },
             isEditing: (editing?.wrappedValue ?? nil) != nil,
+            keysRevision: state.keysRevision,
             inputExtensions: inputExtensions,
             viewport: { state.viewport },
             hitTest: { world in

@@ -17,6 +17,7 @@ where Data.Element: Identifiable, Data.Element.ID: Sendable {
     let frame: KeyPath<Data.Element, CGRect>
     let content: (Data.Element) -> Content
     var isEditable: (Data.Element) -> Bool = { _ in false }
+    var editsOnTap: (Data.Element) -> Bool = { _ in false }
     var resizeRule: (Data.Element) -> NoteResizeRule = { _ in NoteResizeRule() }
     var isConnectable: (Data.Element) -> Bool = { _ in false }
     var connectionStart: NoteConnectionArea = .ports
@@ -52,6 +53,16 @@ where Data.Element: Identifiable, Data.Element.ID: Sendable {
     public func editable(_ isEditable: @escaping (Data.Element) -> Bool) -> NoteContents {
         var copy = self
         copy.isEditable = isEditable
+        return copy
+    }
+
+    /// Decides per editable content whether a tap edits it too (Stage 3o TT-1): a tap after
+    /// which it is the only selected content makes it the edited content, with
+    /// `noteEditingStartTapCount == 1`. A table edited this way shows its rows and columns to
+    /// select, and edits a cell's text on a double tap. None does by default.
+    public func editsOnTap(_ condition: @escaping (Data.Element) -> Bool) -> NoteContents {
+        var copy = self
+        copy.editsOnTap = condition
         return copy
     }
 

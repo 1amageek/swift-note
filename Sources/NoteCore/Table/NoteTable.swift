@@ -8,20 +8,22 @@ import SwiftUI
 ///         NoteTable(content: Bindable(item).table)
 ///     }
 ///     .editable { $0.isTable }
+///     .editsOnTap { $0.isTable }        // a click shows the rows and columns (Stage 3o)
 ///     .resizeRule { $0.isTable ? .fixed : NoteResizeRule() }
 /// }
 /// .onNoteEdit { model.apply($0) }   // the table's frame follows its grid via .autoResize
 /// ```
 ///
 /// Rows grow to fit their text; the table asks the note for its grid size. While the
-/// note edits it, one focused cell at a time is edited (Stage 3i UI-6): by default the
-/// double-clicked cell first, then Tab / Shift-Tab, Return (cell below) or a click choose
-/// the cell, Option-Return breaks a line, and Escape ends editing. A drag across cells
-/// selects a range, and clicking a header selects its row or column. The standard UI
-/// can merge the selection or unmerge the focused cell (Stage 3j); merged cells
-/// are part of `NoteTableContent`. The editing UI — how
-/// the focused cell is shown and chosen, the border targets — and the keys are the app's
-/// to replace (UI-7); the table draws no selection (UI-9).
+/// note edits it, the table takes its own presses (Stage 3o): a click selects a cell, a drag
+/// across cells a range, a column name or row number its column or row, and only a double
+/// click or double tap edits a cell's text. Tab / Shift-Tab and Return (cell below) edit the
+/// next cell, Option-Return breaks a line, and Escape stops editing the text, then the table.
+/// Declare tables `editsOnTap` so a click on one shows its rows and columns. The standard UI
+/// can merge the selection or unmerge the active cell (Stage 3j); merged cells are part of
+/// `NoteTableContent`. The editing UI — how the active cell and the selection are shown and
+/// chosen, the border targets — and the keys are the app's to replace (UI-7); the table
+/// draws no selection of itself as a content (UI-9).
 ///
 /// Each cell is laid out with TextKit 2, so a table costs more to admit than a simple
 /// card. For notes with many tables, `NoteConfiguration(admissionsPerPass: 4)` keeps pan
@@ -82,14 +84,14 @@ public struct NoteTable: View {
         }
     }
 
-    /// Tab focuses the next cell, Shift-Tab the previous one, Return the one below, and
-    /// Escape ends editing.
+    /// Tab edits the next cell, Shift-Tab the previous one, Return the one below, and Escape
+    /// stops editing the cell's text, leaving it selected (Stage 3o TT-6).
     public static func standardCommands(_ command: NoteTextCommand, _ context: NoteTableEditingContext) -> Bool {
         switch command {
         case .tab: context.focus(context.next)
         case .backtab: context.focus(context.previous)
         case .newline: context.focus(context.below)
-        case .escape: context.endEditing()
+        case .escape: context.endTextEditing()
         }
         return true
     }

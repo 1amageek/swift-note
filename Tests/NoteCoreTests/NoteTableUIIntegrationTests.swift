@@ -26,13 +26,14 @@ extension WindowHostedTests {
             var focus: NoteTableCell?
             var custom = true
             var drawsSelection = true
+            var editsOnTap = false
             @ObservationIgnored var context: NoteTableEditingContext?
         }
 
         struct Item: Identifiable { let id: String; var frame: CGRect }
 
-        /// The app's editing UI: the focused cell is filled yellow (no ring), a single click
-        /// does nothing, a double click focuses the clicked cell.
+        /// The app's editing UI: the active cell is filled yellow (no ring), a single click
+        /// does nothing, a double click edits the clicked cell's text.
         struct YellowFocus: View {
             let context: NoteTableEditingContext
             let board: Board
@@ -43,7 +44,7 @@ extension WindowHostedTests {
                 ZStack(alignment: .topLeading) {
                     context.table
                         .contentShape(Rectangle())
-                        .gesture(SpatialTapGesture(count: 2).onEnded { context.focus(context.cell(at: $0.location)) })
+                        .gesture(SpatialTapGesture(count: 2).onEnded { context.editText(context.cell(at: $0.location)) })
                     Color(red: 1, green: 1, blue: 0)
                         .frame(width: cell.width, height: cell.height)
                         .offset(x: cell.minX, y: cell.minY)
@@ -78,6 +79,7 @@ extension WindowHostedTests {
                         }
                     }
                     .editable { _ in true }
+                    .editsOnTap { _ in board.editsOnTap }
                     .resizeRule { _ in .fixed }
                 }
                 .noteSelectionDecoration(board.drawsSelection ? { context, selection in
@@ -102,13 +104,14 @@ extension WindowHostedTests {
             return window
         }
 
-        /// One click in this window's top-left coordinates.
-        static func click(_ point: CGPoint, in window: NSWindow) {
+        /// One click in this window's top-left coordinates; `count` is the system's click count
+        /// the events carry (2 for the second click of a double click).
+        static func click(_ point: CGPoint, count: Int = 1, in window: NSWindow) {
             for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
                 guard let event = NSEvent.mouseEvent(
                     with: type, location: NSPoint(x: point.x, y: Base.size.height - point.y), modifierFlags: [],
                     timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
-                    context: nil, eventNumber: 0, clickCount: 1, pressure: 1
+                    context: nil, eventNumber: 0, clickCount: count, pressure: 1
                 ) else { preconditionFailure("Could not create a mouse event") }
                 NSApplication.shared.sendEvent(event)
                 RunLoop.main.run(until: Date().addingTimeInterval(0.01))
@@ -145,9 +148,13 @@ extension WindowHostedTests {
             // Column and row sizes are clamped to their minimums.
             board.context?.setColumnWidth(0, to: 5)
             #expect(board.table.columnWidths[0] == NoteTableEditingContext.minimumColumnWidth)
+            // Escape, the default's: the text, then the table (TT-6).
+            Base.key(53, "\u{1b}", in: window)
+            await InkIntegrationTests.settle(.milliseconds(300), in: window) { board.context?.isEditingText == false }
+            #expect(board.editing == "table" && board.context?.isEditingText == false)
             Base.key(53, "\u{1b}", in: window)
             await InkIntegrationTests.settle(.milliseconds(300), in: window) { board.editing == nil }
-            #expect(board.editing == nil, "Escape, the default's")
+            #expect(board.editing == nil)
             await InkIntegrationTests.settle(.milliseconds(200), in: window) { board.focus == nil }
             #expect(board.focus == nil, "the focus binding is cleared when editing ends")
         }
@@ -239,26 +246,35 @@ extension WindowHostedTests {
             #expect(board.context?.selectionKind == .column(0), "selecting again after the move works")
         }
 
-        @Test("The standard UI: a click focuses the clicked cell (UI-6)", .timeLimit(.minutes(1)))
-        func standardClickFocus() async {
+        @Test("The standard UI: a click selects the clicked cell and edits no text; a double click on it edits its text (Stage 3o TT-7)", .timeLimit(.minutes(1)))
+        func standardClickSelects() async {
             let board = Board()
             board.custom = false
             let window = Self.makeWindow(board)
             defer { window.close() }
             Base.doubleClick(CGPoint(x: 150, y: 60), in: window)
             await InkIntegrationTests.settle(.milliseconds(400), in: window) { board.editing == "table" }
+            #expect(board.context?.isEditingText == true, "the double click that started editing edits the text")
             // One click on cell (2, 0): x 20...110, y 72...98.
             Self.click(CGPoint(x: 60, y: 85), in: window)
-            await InkIntegrationTests.settle(.milliseconds(300), in: window)
-            Base.type("Q", in: window)
-            await InkIntegrationTests.settle(.milliseconds(200), in: window) { board.table[2, 0] == "Q" }
-            #expect(board.table[2, 0] == "Q" && board.table[1, 1].isEmpty)
+            await InkIntegrationTests.settle(.milliseconds(300), in: window) { board.context?.isEditingText == false }
             let clicked = NoteTableCell(row: 2, column: 0)
             #expect(board.context?.selectionKind == .cell)
             #expect(board.context?.selection == NoteTableCellRange(clicked, clicked))
+            #expect(board.context?.focused == clicked && board.context?.isEditingText == false)
+            #expect(!(window.firstResponder is NoteTextEditor.FocusingTextView), "no text view has the keyboard")
+            Base.type("Q", in: window)
+            await InkIntegrationTests.settle(.milliseconds(200), in: window)
+            #expect(board.table[2, 0].isEmpty && board.table[1, 1].isEmpty, "typing after a click changes no cell")
+            // A double click on the same cell edits its text.
+            Self.click(CGPoint(x: 60, y: 85), count: 2, in: window)
+            await InkIntegrationTests.settle(.milliseconds(300), in: window) { window.firstResponder is NoteTextEditor.FocusingTextView }
+            Base.type("Q", in: window)
+            await InkIntegrationTests.settle(.milliseconds(200), in: window) { board.table[2, 0] == "Q" }
+            #expect(board.table[2, 0] == "Q")
         }
 
-        @Test("The standard UI adds and removes rows and columns, selects whole rows and columns, and ends editing", .timeLimit(.minutes(1)))
+        @Test("The standard UI adds and removes rows and columns, selects whole rows and columns without editing text, and its corner moves the table", .timeLimit(.minutes(1)))
         func standardStructure() async {
             let board = Board()
             board.custom = false
@@ -279,14 +295,18 @@ extension WindowHostedTests {
             await InkIntegrationTests.settle(.milliseconds(300), in: window) { board.table.rowCount == 2 }
             #expect(board.table.rowCount == 2, "− removed the last row")
             #expect(board.editing == "table", "the buttons keep editing")
-            // Column C's header (x 200...290) selects C and focuses its cell in row 1.
+            // Column C's header (x 200...290) selects C and makes its cell in row 1 the active
+            // one; no text is edited (TT-4): typing changes no cell.
             Self.click(CGPoint(x: 245, y: 9), in: window)
             await InkIntegrationTests.settle(.milliseconds(300), in: window) { board.context?.selectionKind == .column(2) }
             #expect(board.context?.selectionKind == .column(2))
             #expect(board.context?.selection == NoteTableCellRange(NoteTableCell(row: 0, column: 2), NoteTableCell(row: 1, column: 2)))
+            #expect(board.context?.focused == NoteTableCell(row: 1, column: 2) && board.context?.isEditingText == false)
+            #expect(!(window.firstResponder is NoteTextEditor.FocusingTextView))
+            let beforeTyping = board.table
             Base.type("C", in: window)
-            await InkIntegrationTests.settle(.milliseconds(200), in: window) { board.table[1, 2] == "C" }
-            #expect(board.table[1, 2] == "C")
+            await InkIntegrationTests.settle(.milliseconds(200), in: window)
+            #expect(board.table == beforeTyping, "typing with a column selected changes no cell")
             Self.click(CGPoint(x: 9, y: 33), in: window)
             await InkIntegrationTests.settle(.milliseconds(300), in: window) { board.context?.selectionKind == .row(0) }
             #expect(board.context?.selectionKind == .row(0))
@@ -298,9 +318,11 @@ extension WindowHostedTests {
             #expect(board.context?.selection == NoteTableCellRange(clicked, clicked))
             #expect(NoteTableEditingContext.cellName(NoteTableCell(row: 1, column: 2)) == "C2")
             #expect(NoteTableEditingContext.columnName(26) == "AA")
-            // The corner button ends editing.
-            Self.click(CGPoint(x: 9, y: 9), in: window)
-            await InkIntegrationTests.settle(.milliseconds(300), in: window) { board.editing == nil }
+            // The corner grip (x 2...16, y 2...16) moves the table: one move, editing ends (TT-7).
+            let start = board.frame
+            Self.drag(from: CGPoint(x: 9, y: 9), to: CGPoint(x: 59, y: 39), in: window)
+            await InkIntegrationTests.settle(.milliseconds(300), in: window) { board.frame.origin != start.origin }
+            #expect(board.frame.origin == CGPoint(x: start.minX + 50, y: start.minY + 30), "\(board.frame)")
             #expect(board.editing == nil)
         }
 
@@ -342,7 +364,9 @@ extension WindowHostedTests {
             await InkIntegrationTests.settle(.milliseconds(300), in: window) { board.table.merges == [merged] }
             #expect(board.table.merges == [merged], "the dragged range merged")
             #expect(board.editing == "table", "merging keeps editing")
-            // The merged cell is focused: typing goes to its anchor.
+            // The merged cell is the active one; a double click on it edits its text.
+            Self.click(CGPoint(x: 65, y: 59), count: 2, in: window)
+            await InkIntegrationTests.settle(.milliseconds(300), in: window) { window.firstResponder is NoteTextEditor.FocusingTextView }
             Base.type("M", in: window)
             await InkIntegrationTests.settle(.milliseconds(200), in: window) { board.table[1, 0] == "M" }
             #expect(board.table[1, 0] == "M")
@@ -351,6 +375,65 @@ extension WindowHostedTests {
             await InkIntegrationTests.settle(.milliseconds(300), in: window) { board.table.merges.isEmpty }
             #expect(board.table.merges.isEmpty, "Unmerge split it")
             #expect(board.table[1, 0] == "M", "the text stayed in the anchor")
+        }
+
+        @Test("A click on a table declared editsOnTap edits the table with the clicked cell selected and no text edited (Stage 3o TT-1, TT-5)", .timeLimit(.minutes(1)))
+        func tapEditsTable() async {
+            let board = Board()
+            board.custom = false
+            board.editsOnTap = true
+            let window = Self.makeWindow(board)
+            defer { window.close() }
+            // Cell (1, 1): x 110...200, y 46...72.
+            Self.click(CGPoint(x: 150, y: 60), in: window)
+            await InkIntegrationTests.settle(.milliseconds(400), in: window) { board.context != nil }
+            #expect(board.editing == "table" && board.selection == ["table"])
+            #expect(board.context?.focused == NoteTableCell(row: 1, column: 1))
+            #expect(board.context?.isEditingText == false)
+            #expect(!(window.firstResponder is NoteTextEditor.FocusingTextView))
+            let before = board.table
+            Base.type("Z", in: window)
+            await InkIntegrationTests.settle(.milliseconds(200), in: window)
+            #expect(board.table == before, "a click edits no text")
+        }
+
+        @Test("A double click on a cell of a table that is not edited yet edits that cell's text: the first click is the note's, the second the table's (Stage 3o TT-2)", .timeLimit(.minutes(1)))
+        func doubleClickFromUnedited() async {
+            let board = Board()
+            board.custom = false
+            board.editsOnTap = true
+            let window = Self.makeWindow(board)
+            defer { window.close() }
+            // The two clicks of a person's double click, the table shown between them.
+            Self.click(CGPoint(x: 150, y: 60), in: window)
+            await InkIntegrationTests.settle(.milliseconds(150), in: window)
+            Self.click(CGPoint(x: 150, y: 60), count: 2, in: window)
+            await InkIntegrationTests.settle(.milliseconds(400), in: window) { window.firstResponder is NoteTextEditor.FocusingTextView }
+            #expect(board.context?.isEditingText == true && board.context?.focused == NoteTableCell(row: 1, column: 1))
+            Base.type("B", in: window)
+            await InkIntegrationTests.settle(.milliseconds(200), in: window) { board.table[1, 1] == "B" }
+            #expect(board.table[1, 1] == "B")
+        }
+
+        @Test("A drag on a table that is not edited moves it and edits nothing; without editsOnTap a click selects it only (Stage 3o TT-1)", .timeLimit(.minutes(1)))
+        func dragAndUndeclared() async {
+            let board = Board()
+            board.custom = false
+            board.editsOnTap = true
+            let window = Self.makeWindow(board)
+            defer { window.close() }
+            let start = board.frame
+            Self.drag(from: CGPoint(x: 150, y: 60), to: CGPoint(x: 200, y: 100), in: window)
+            await InkIntegrationTests.settle(.milliseconds(300), in: window) { board.frame.origin != start.origin }
+            #expect(board.frame.origin == CGPoint(x: start.minX + 50, y: start.minY + 40))
+            #expect(board.editing == nil, "a press that moves is no tap")
+
+            board.editsOnTap = false
+            board.selection = []
+            await InkIntegrationTests.settle(.milliseconds(200), in: window)
+            Self.click(CGPoint(x: 200, y: 100), in: window)
+            await InkIntegrationTests.settle(.milliseconds(300), in: window) { board.selection == ["table"] }
+            #expect(board.selection == ["table"] && board.editing == nil)
         }
 
         @Test("The table draws no selection; the note's decoration does (UI-9)", .timeLimit(.minutes(1)))

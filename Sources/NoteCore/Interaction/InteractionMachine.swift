@@ -409,6 +409,16 @@ struct InteractionMachine<ID: Hashable & Sendable> {
         return effects
     }
 
+    /// A tap without Shift or Command on a present content that a tap edits (Stage 3o TT-1):
+    /// unless the tap left other contents selected, it becomes the edited one and the only
+    /// selected one, as on a double click (E-2).
+    func tapEdit(_ id: ID, isAdditive: Bool, selection: Set<ID>, editing: ID?) -> [Effect] {
+        guard mode == .idle, id != editing, !isAdditive, selection.isSubset(of: [id]) else { return [] }
+        var effects: [Effect] = [.setEditing(id)]
+        if selection != [id] { effects.append(.select([id])) }
+        return effects
+    }
+
     /// Whether a paste may be taken now (P-1): idle and not editing.
     func acceptsPaste(editing: ID?) -> Bool {
         mode == .idle && editing == nil

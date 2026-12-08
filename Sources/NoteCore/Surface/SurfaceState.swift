@@ -71,8 +71,17 @@ final class SurfaceState<ID: Hashable & Sendable> {
     /// App editing binding; written when a double click starts editing and when editing ends.
     @ObservationIgnored var editingBinding: Binding<ID?>?
     @ObservationIgnored var tapHandler: ((NoteTap<ID>) -> Void)?
-    /// The content-local point of the double click that started editing `editingStart.id`.
-    @ObservationIgnored private(set) var editingStart: (id: ID, point: CGPoint)?
+    /// The content-local point of the double click or tap that started editing
+    /// `editingStart.id`, and its count (Stage 3o TT-1).
+    @ObservationIgnored private(set) var editingStart: (id: ID, point: CGPoint, count: Int)?
+    /// Raised when the edited content's text input goes away while it stays edited: the host
+    /// takes the keys (Stage 3o TT-6).
+    private(set) var keysRevision = 0
+
+    func returnKeys() { keysRevision &+= 1 }
+
+    /// The system's count of the latest press on the note, wherever it landed (TT-2).
+    @ObservationIgnored private(set) var lastPressCount = 1
     @ObservationIgnored var editHandler: ((NoteEdit<ID>) -> Void)?
     /// Whether Shift or Command was held at the last press the host reported (Stage 3g G-4).
     @ObservationIgnored var pressIsAdditive = false
@@ -184,6 +193,7 @@ final class SurfaceState<ID: Hashable & Sendable> {
     /// next press elsewhere or after the pairing window.
     func recordPress(clickCount: Int, at point: CGPoint) {
         let now = ProcessInfo.processInfo.systemUptime
+        lastPressCount = clickCount
         if let surface = pendingSurfacePress, Self.samePress(surface.point, surface.time, point, now) {
             pendingSurfacePress = nil
             if clickCount == 2 { surface.doubleClick() }
@@ -466,7 +476,7 @@ final class SurfaceState<ID: Hashable & Sendable> {
             if effects.contains(.setEditing(id)), let frame = frameOf(id) {
                 // In the content's own (unrotated) space.
                 let local = RotatedFrame(frame, angle: angleOf(id)).toLocal(world)
-                editingStart = (id, CGPoint(x: local.x - frame.minX, y: local.y - frame.minY))
+                editingStart = (id, CGPoint(x: local.x - frame.minX, y: local.y - frame.minY), 2)
             }
             apply(effects)
         }
@@ -476,6 +486,19 @@ final class SurfaceState<ID: Hashable & Sendable> {
     /// A press released without moving (Stage 3d T-1).
     func tap(_ target: NoteTap<ID>.Target, at world: CGPoint) {
         tapHandler?(NoteTap(target: target, location: world, count: 1))
+    }
+
+    /// After a tap's release, on a content a tap edits (Stage 3o TT-1): unless the tap added to
+    /// or removed from the selection, the content becomes the edited and only selected one,
+    /// started at the tap's point.
+    func tapEdit(_ target: NoteTap<ID>.Target, at world: CGPoint) {
+        guard case .content(let id) = target, !isReadOnly else { return }
+        let effects = machine.tapEdit(id, isAdditive: pressIsAdditive, selection: selection, editing: editing)
+        if effects.contains(.setEditing(id)), let frame = frameOf(id) {
+            let local = RotatedFrame(frame, angle: angleOf(id)).toLocal(world)
+            editingStart = (id, CGPoint(x: local.x - frame.minX, y: local.y - frame.minY), 1)
+        }
+        apply(effects)
     }
 
     /// Delete key on the surface. Returns true when it produced an edit.

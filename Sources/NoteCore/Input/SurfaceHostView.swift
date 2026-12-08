@@ -252,6 +252,17 @@ final class SurfaceHostView<Content: View>: UIView, UIGestureRecognizerDelegate,
         if window != nil { becomeFirstResponder() }
     }
 
+    private var keysRevision = 0
+
+    /// Takes the keys from a text input inside this host when `revision` is new (Stage 3o
+    /// TT-6): the edited content's text input went away, and its keys are the note's again.
+    func takeKeys(revision: Int) {
+        guard revision != keysRevision else { return }
+        keysRevision = revision
+        endEditing(true)
+        if window != nil { becomeFirstResponder() }
+    }
+
     @available(*, unavailable)
     required init?(coder: NSCoder) {
         fatalError("SurfaceHostView is created in code only")

@@ -2212,3 +2212,78 @@ goes where is the app's; the note tells it what a release would do and draws the
 | MD-1 | `NoteMoveDraftTests` (window events, macOS) |
 | MD-2 | `NoteFrameMotionTests.duringDrag` (pixels, window events, macOS) |
 
+
+---
+
+# NoteCore — Stage 3o Contract (Table Selection Apart from Text Editing)
+
+User (2026-12-08): "選択状態とフォーカスは別のはず … 行、列を選択した時にTextFieldにフォーカス
+されるようになっていますがこれは求めている挙動ではありません。セルをダブルタップした時のみ編集可能
+にすべきです。" The chosen flow is Keynote's: a click on a table selects it and shows its row and
+column controls; clicks and drags inside it select cells, rows and columns; only a double click
+or double tap on a cell edits that cell's text.
+
+While a table is edited (E-2) it is the note's one content taking input (T-4): its own view takes
+presses and keys. Inside it, what is selected and whether a cell's text is being edited are two
+states; selecting never starts text editing.
+
+- TT-1 `NoteContents.editsOnTap(_:)`: a tap (T-1, count 1) without Shift or Command on an
+  editable content (E-2) that the condition holds for makes it the edited content and the only
+  selected one, as a double click does, unless other contents are still selected after the tap
+  (a note without a selection binding has none). The content sees the tap's point as `noteEditingStartPoint`
+  and `noteEditingStartTapCount == 1`; a double click gives 2; editing the app started gives
+  nil for both. A press that moves the content is no tap and starts no editing. The note's
+  model (E-1..E-3) is unchanged: the transition is the double click's with the stricter
+  condition that the tap is not additive and leaves no other content selected.
+- TT-2 The note gives the edited content's editing UI the system's count of the latest press on
+  the note (`NoteTableEditingContext.pressCount`): the host's click count on macOS and the tap
+  count on iOS (Stage 3g G-3), including presses on the edited content's own view. An editing
+  UI reads it in its tap handler to tell a double tap from a tap. The first press of a double
+  click on a table that is not edited yet is the note's (TT-1 edits it on that tap); the second
+  lands on the table's view with count 2.
+- TT-3 `NoteTableEditingContext`: `focused` is the active cell, from which a range extends and
+  Tab, Shift-Tab and Return move; it always exists while the table is edited. `isEditingText`
+  says whether the active cell's text editor is shown; `editor` is that editor while
+  `isEditingText` and an empty view otherwise, and `table` skips the active cell's text only
+  while `isEditingText`. `editText(_:)` focuses a cell and shows its editor; `endTextEditing()`
+  hides it and keeps the selection.
+- TT-4 `selectCell`, `selectRow`, `selectColumn`, `extendSelection`, merge and unmerge end text
+  editing. `focus(_:)` (Tab, Return, the app's binding) keeps it as it is: Tab from an edited
+  cell edits the next one.
+- TT-5 Text editing starts on: a double-click start (`noteEditingStartTapCount == 2`) in the
+  cell under the point, or in the app's focus when it set one (UI-8); `editText(_:)`. A tap
+  start (count 1) and an app start (nil) select the cell under the point, or the app's focus,
+  or (0, 0), and edit no text.
+- TT-6 `NoteTable.standardCommands`: Escape in the cell editor ends text editing; the table
+  stays edited with the cell selected, and the note's host takes the keys back. Escape while no
+  text is edited reaches the note and ends editing (E-2). Delete while the table is edited is not the note's (the machine deletes nothing
+  while editing): with cells selected and no text edited, it deletes nothing.
+- TT-7 The standard UI (`NoteStandardTableEditing`): a tap on a cell selects it; a tap whose
+  `pressCount` is 2 or more edits the cell's text; a drag selects a range; a column name or row
+  number selects that column or row; none of them edits text. The ring marks the active cell,
+  the tint the selection. The corner control at the column and row bars' meeting point is the
+  table's drag region (T-5): dragging it moves the table (and ends editing); it no longer ends
+  editing on a click.
+
+Supersedes: the Stage 2e "Click a cell → active cell := that cell" row (a click selects; the
+active cell's text is edited only by TT-5); UI-6's "a tap focuses a cell" and "a corner button
+that ends editing"; UI-8's "editing starts at the cell under the double-click point" (now
+TT-5); TE-3's "Selecting a row or column moves text focus" (it moves the active cell, TT-4).
+
+## Stage 3o verification (2026-12-08)
+
+| Contract | Evidence |
+|---|---|
+| TT-1, TT-5 a click on a declared table edits it with the clicked cell active and no text edited; typing changes no cell | `NoteTableUIIntegrationTests.tapEditsTable` (real events, macOS) |
+| TT-1 a drag on an unedited table moves it and edits nothing; a click on an undeclared table only selects it | `NoteTableUIIntegrationTests.dragAndUndeclared` |
+| TT-2 a double click on a cell of an unedited table (the table shown between the clicks) edits that cell's text | `NoteTableUIIntegrationTests.doubleClickFromUnedited` |
+| TT-3, TT-4, TT-7 a click selects a cell and edits no text, a double click on it edits it; a column header selects the column with no text view first responder and typing changes no cell; Merge then a double click edits the merged cell | `NoteTableUIIntegrationTests.standardClickSelects`, `.standardStructure`, `.standardMerge` |
+| TT-6 Escape stops the text (the table stays edited, typing changes nothing), a second Escape ends editing; Tab and Return keep editing text | `NoteTableIntegrationTests.cellEditing`, `NoteTableUIIntegrationTests.customUI` |
+| TT-7 the corner grip moves the table by the drag with one move edit and ends editing | `NoteTableUIIntegrationTests.standardStructure` |
+| TT-1 the machine: a plain tap edits and selects only the content; an additive tap, one that leaves others selected, and a tap on the edited content do not; a note without a selection binding edits | `InteractionMachineTests.tapEdits` |
+| Earlier contracts | all 357 NoteCore tests pass (macOS); the iOS simulator build succeeds |
+| Mutants: selecting edits text; a single tap edits text; `editsOnTap` ignored; the keys not returned after Escape — 4 of 4 fail the tests | |
+
+Not verified: two quick clicks at different cells (the system's click count decides; synthesized
+events carry the count they are given); iOS taps on a device or simulator (the host's tap count
+path is Stage 3g's).

@@ -1,14 +1,15 @@
 import SwiftUI
 
-/// The standard editing UI of `NoteTable` (Stage 3i UI-6), built only on
-/// `NoteTableEditingContext`, after Keynote: the table, a ring around the focused cell,
-/// the editor over its text, a tap that focuses the cell under it, 8-point drag targets on
-/// the column and row borders, and outside the table a bar of column names above, a bar
-/// of row numbers to the leading side (a click selects that column or row), a button at
-/// their corner that ends editing, and − / + buttons after the last column and below the
-/// last row that remove the last one or add one. A drag across cells selects a range,
-/// tinted; a button below the trailing corner merges it, or unmerges the focused merged
-/// cell (Stage 3j TE-5).
+/// The standard editing UI of `NoteTable` (Stage 3i UI-6, Stage 3o TT-7), built only on
+/// `NoteTableEditingContext`, after Keynote: the table, a ring around the active cell, the
+/// editor over its text while it is edited, a tap that selects the cell under it (a double
+/// tap edits its text), 8-point drag targets on the column and row borders, and outside the
+/// table a bar of column names above, a bar of row numbers to the leading side (a click
+/// selects that column or row), a grip at their corner that moves the table, and − / +
+/// buttons after the last column and below the last row that remove the last one or add
+/// one. A drag across cells selects a range, tinted; a button below the trailing corner
+/// merges it, or unmerges the active merged cell (Stage 3j TE-5). Only a double tap edits
+/// text: selecting never does.
 public struct NoteStandardTableEditing: View {
     let context: NoteTableEditingContext
     let ringColor: Color
@@ -51,7 +52,14 @@ public struct NoteStandardTableEditing: View {
                 }
                 .contentShape(Rectangle())
                 .gesture(selectionDrag.exclusively(before: SpatialTapGesture().onEnded { value in
-                    context.selectCell(context.cell(at: value.location))
+                    let cell = context.cell(at: value.location)
+                    // TT-2: the system's count tells a double tap, also the second press of a
+                    // double click whose first press selected the table.
+                    if context.pressCount >= 2 {
+                        context.editText(cell)
+                    } else {
+                        context.selectCell(cell)
+                    }
                 }))
             context.editor
                 .frame(width: textRect.width, height: textRect.height)
@@ -108,12 +116,15 @@ public struct NoteStandardTableEditing: View {
                 .offset(x: -(bar + gap), y: edgesY[row])
                 .onTapGesture { context.selectRow(row) }
         }
-        // The corner: ends editing, leaving the table selected.
-        Button { context.endEditing() } label: {
-            Circle().strokeBorder(ringColor, lineWidth: 1.5).frame(width: bar, height: bar)
-        }
-        .buttonStyle(.plain)
-        .offset(x: -(bar + gap), y: -(bar + gap))
+        // The corner: a grip that moves the table (TT-7, the note's drag region T-5); a drag
+        // on the cells selects them.
+        Circle()
+            .strokeBorder(ringColor, lineWidth: 1.5)
+            .background(Circle().fill(ringColor.opacity(0.15)))
+            .frame(width: bar, height: bar)
+            .contentShape(Rectangle())
+            .noteDragRegion()
+            .offset(x: -(bar + gap), y: -(bar + gap))
         // Columns: remove the last, add one after it.
         Self.stepper(
             remove: { context.removeColumn(context.columns - 1) }, add: { context.insertColumn(at: context.columns) },

@@ -13,6 +13,8 @@ class ContentSource<ID: Hashable & Sendable> {
     /// erased once per chunk).
     func chunk(_ entries: [ChunkEntry<ID>], size: CGSize, context: ChunkContext<ID>) -> AnyView { AnyView(EmptyView()) }
     func isEditable(at offset: Int) -> Bool { false }
+    /// Whether a tap edits the content (Stage 3o TT-1).
+    func editsOnTap(at offset: Int) -> Bool { false }
     func resizeRule(at offset: Int) -> NoteResizeRule { NoteResizeRule() }
     func isConnectable(at offset: Int) -> Bool { false }
     /// The collection's connection areas (Stage 3e CN-2).
@@ -69,6 +71,7 @@ where Data.Element: Identifiable, Data.Element.ID: Sendable {
         AnyView(ChunkView(entries: entries, size: size, declaration: declaration, context: context).equatable())
     }
     override func isEditable(at offset: Int) -> Bool { declaration.isEditable(element(offset)) }
+    override func editsOnTap(at offset: Int) -> Bool { declaration.editsOnTap(element(offset)) }
     override func resizeRule(at offset: Int) -> NoteResizeRule { declaration.resizeRule(element(offset)) }
     override func isConnectable(at offset: Int) -> Bool { declaration.isConnectable(element(offset)) }
     override var connectionAreas: (start: NoteConnectionArea, target: NoteConnectionArea) {

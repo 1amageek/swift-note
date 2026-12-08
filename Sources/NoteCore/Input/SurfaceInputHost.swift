@@ -33,6 +33,9 @@ struct SurfaceInputHost<Content: View>: NSViewRepresentable {
     /// True while a content is edited; when it turns false the host resigns keyboard focus
     /// held inside it, so typing cannot reach an editor SwiftUI has not removed yet.
     let isEditing: Bool
+    /// Raised when the edited content's text input went away while it stays edited (Stage
+    /// 3o TT-6): the host takes the keys, so Escape and Delete reach the note.
+    let keysRevision: Int
     /// Input extensions to install on the host (N-INPUT-1).
     let inputExtensions: [any NoteInputExtension]
     /// The live viewport, read by input extensions at event time.
@@ -81,6 +84,7 @@ struct SurfaceInputHost<Content: View>: NSViewRepresentable {
         hosting.onPaste = onPaste
         hosting.rootView = content
         hosting.setEditing(isEditing)
+        hosting.takeKeys(revision: keysRevision)
         context.coordinator.installer?.update(inputExtensions)
     }
 
@@ -117,6 +121,9 @@ struct SurfaceInputHost<Content: View>: UIViewRepresentable {
     /// True while a content is edited; when it turns false the host ends text editing
     /// inside it.
     let isEditing: Bool
+    /// Raised when the edited content's text input went away while it stays edited (Stage
+    /// 3o TT-6): the host takes the keys, so Escape and Delete reach the note.
+    let keysRevision: Int
     /// Input extensions to install on the host (N-INPUT-1).
     let inputExtensions: [any NoteInputExtension]
     /// The live viewport, read by input extensions at event time.
@@ -167,6 +174,7 @@ struct SurfaceInputHost<Content: View>: UIViewRepresentable {
         uiView.onMenuPress = onMenuPress
         uiView.hosting.rootView = content
         uiView.setEditing(isEditing)
+        uiView.takeKeys(revision: keysRevision)
         context.coordinator.installer?.update(inputExtensions)
     }
 

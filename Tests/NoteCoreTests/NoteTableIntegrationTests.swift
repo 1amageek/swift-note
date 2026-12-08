@@ -117,7 +117,7 @@ extension WindowHostedTests {
             #expect(board.items[0].frame == CGRect(x: 20, y: 20, width: 270, height: 78))
         }
 
-        @Test("Double click edits the clicked cell; Tab, Return and Option-Return work; Escape ends", .timeLimit(.minutes(1)))
+        @Test("Double click edits the clicked cell; Tab, Return and Option-Return work; Escape stops the text, then the table (Stage 3o TT-6)", .timeLimit(.minutes(1)))
         func cellEditing() {
             let board = Board()
             let window = Self.makeWindow(board)
@@ -157,7 +157,13 @@ extension WindowHostedTests {
             WindowHostedTests.waitUntil(timeout: 2, in: window) { board.items[0].frame.height > 78 }
             #expect(board.items[0].frame.height > 78, "the row grew to two lines and the table refit")
 
-            Self.key(53, "\u{1b}", in: window)  // Escape
+            Self.key(53, "\u{1b}", in: window)  // Escape: the cell's text is no longer edited
+            WindowHostedTests.waitUntil(timeout: 1, in: window) { !(window.firstResponder is NoteTextEditor.FocusingTextView) }
+            #expect(board.editing == "table" && !(window.firstResponder is NoteTextEditor.FocusingTextView))
+            Self.type("z", in: window)
+            WindowHostedTests.waitUntil(timeout: 0.3, in: window) { false }
+            #expect(board.table[2, 2] == "x\ny", "no text is edited after Escape")
+            Self.key(53, "\u{1b}", in: window)  // Escape again: the table
             WindowHostedTests.waitUntil(timeout: 1, in: window) { board.editing == nil }
             #expect(board.editing == nil)
         }

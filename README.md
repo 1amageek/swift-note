@@ -173,16 +173,21 @@ NoteContents(tables, frame: \.frame) { item in
     NoteTable(content: Bindable(item).table)    // the standard, Keynote-like editing UI
 }
 .editable { _ in true }
+.editsOnTap { _ in true }   // a click shows the rows and columns to select
 .resizeRule { _ in .fixed }
 ```
 
-While a table is edited, one focused cell is edited at a time. The standard UI shows:
+Selecting and editing text are separate. While a table is edited it takes its own presses:
+a click selects a cell, a drag a range, a column name or row number the whole column or row,
+and only a double click or double tap edits a cell's text. Escape stops editing the text,
+then the table. The standard UI shows:
 
-- a focus ring;
+- a ring on the active cell and a tint on the selection;
 - column names and row numbers around the table that select the whole column or row;
+- a grip at their corner that moves the table;
 - − / + buttons that remove or add columns and rows;
 - drag targets on the borders;
-- a click selects a cell, a drag selects a range, and Merge / Unmerge applies when available.
+- Merge / Unmerge when available.
 
 Replace the UI, the keys and the focus with
 `NoteTable(content:font:style:focus:commands:editingUI:)`. Its `NoteTableEditingContext`
@@ -193,7 +198,9 @@ row and column insertion and removal, the selection and merging, and the names
 Custom controls can call `selectCell(_:)`, `selectRow(_:)`, `selectColumn(_:)`, and
 `extendSelection(to:)`. Use `selectionKind` to identify which control is active and
 `rect(of: context.selection)` to draw the selected range, including whole merged cells.
-`focused` identifies the cell that receives text input.
+`focused` is the active cell; `isEditingText` says whether its text is edited, `editText(_:)`
+starts it and `endTextEditing()` stops it. In a tap handler, `pressCount` (the system's click
+or tap count) tells a double tap.
 
 Merged cells are part of the table's data, so an app or an AI can build them directly:
 
