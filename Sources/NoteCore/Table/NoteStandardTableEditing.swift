@@ -99,70 +99,78 @@ public struct NoteStandardTableEditing: View {
 
     /// The controls' sizes in the table's space: points on the screen at the zoom (TP-4).
     struct Metrics {
-        let bar: CGFloat
-        let button: CGFloat
+        /// The one thickness of every control: the bars, the corner, each − / + button.
+        let control: CGFloat
         let gap: CGFloat
         let font: CGFloat
-        let line: CGFloat
 
-        /// Sizes on the screen: the bars and the corner, the − / + buttons, the space from the
-        /// table, the names' type.
-        static let screen = (bar: CGFloat(22), button: CGFloat(28), gap: CGFloat(4), font: CGFloat(11))
+        /// Sizes on the screen: every control, the space from the table, the names' type.
+        static let screen = (control: CGFloat(28), gap: CGFloat(6), font: CGFloat(12))
 
         init(zoom: CGFloat) {
             let scale = 1 / max(zoom, 0.01)
-            bar = Self.screen.bar * scale
-            button = Self.screen.button * scale
+            control = Self.screen.control * scale
             gap = Self.screen.gap * scale
             font = Self.screen.font * scale
-            line = scale
         }
     }
 
     @ViewBuilder
     private var headers: some View {
         let metrics = Metrics(zoom: zoom)
-        let bar = metrics.bar, gap = metrics.gap
+        let control = metrics.control, gap = metrics.gap
         let size = context.size
         let widths = context.columnWidths, heights = context.rowHeights
         let edgesX = [0] + context.columnEdges, edgesY = [0] + context.rowEdges
         let isTableSelected = context.selectionKind == .table
-        // Column names above the table.
+        // The column bar above the table and the row bar to its leading side: glass capsules
+        // holding the names (TP-7); a name selects its column or row.
+        Capsule()
+            .fill(.clear)
+            .glassEffect(.regular, in: Capsule())
+            .frame(width: size.width, height: control)
+            .offset(x: 0, y: -(control + gap))
+            .allowsHitTesting(false)
+        Capsule()
+            .fill(.clear)
+            .glassEffect(.regular, in: Capsule())
+            .frame(width: control, height: size.height)
+            .offset(x: -(control + gap), y: 0)
+            .allowsHitTesting(false)
         ForEach(widths.indices, id: \.self) { column in
-            Self.header(NoteTableEditingContext.columnName(column), isSelected: isColumnSelected(column), metrics: metrics)
-                .frame(width: widths[column], height: bar)
-                .offset(x: edgesX[column], y: -(bar + gap))
+            Self.header(NoteTableEditingContext.columnName(column), isSelected: isColumnSelected(column), color: ringColor, metrics: metrics)
+                .frame(width: widths[column], height: control)
+                .offset(x: edgesX[column], y: -(control + gap))
                 .onTapGesture { context.selectColumn(column) }
         }
-        // Row numbers to the leading side.
         ForEach(heights.indices, id: \.self) { row in
-            Self.header(NoteTableEditingContext.rowName(row), isSelected: isRowSelected(row), metrics: metrics)
-                .frame(width: bar, height: heights[row])
-                .offset(x: -(bar + gap), y: edgesY[row])
+            Self.header(NoteTableEditingContext.rowName(row), isSelected: isRowSelected(row), color: ringColor, metrics: metrics)
+                .frame(width: control, height: heights[row])
+                .offset(x: -(control + gap), y: edgesY[row])
                 .onTapGesture { context.selectRow(row) }
         }
-        // The corner: a tap selects the table (TP-5), a drag moves it (TT-7, the note's drag
-        // region T-5); a drag on the cells selects them.
-        Circle()
-            .strokeBorder(ringColor, lineWidth: 1.5 * metrics.line)
-            .background(Circle().fill(ringColor.opacity(isTableSelected ? 0.45 : 0.15)))
-            .frame(width: bar, height: bar)
-            .contentShape(Rectangle())
+        // The corner where the bars meet: a tap selects the table (TP-5), a drag moves it
+        // (TT-7, the note's drag region T-5); tinted while the table is selected.
+        Image(systemName: "tablecells")
+            .font(.system(size: metrics.font, weight: .semibold))
+            .foregroundStyle(isTableSelected ? Color.white : ringColor)
+            .frame(width: control, height: control)
+            .glassEffect(isTableSelected ? .regular.tint(ringColor).interactive() : .regular.interactive(), in: Circle())
+            .contentShape(Circle())
             .noteDragRegion(onTap: { context.selectTable() })
-            .offset(x: -(bar + gap), y: -(bar + gap))
-        // Columns: remove the last, add one after it; side by side to the right of the
-        // column bar (TP-6).
+            .offset(x: -(control + gap), y: -(control + gap))
+        // Columns: remove the last, add one after it; on the column bar's line (TP-6).
         Self.stepper(
             remove: { context.removeColumn(context.columns - 1) }, add: { context.insertColumn(at: context.columns) },
             color: ringColor, canRemove: context.columns > 1, axis: .horizontal, metrics: metrics
         )
-        .offset(x: size.width + gap, y: -(bar + gap))
-        // Rows: remove the last, add one below it; one above the other below the row bar.
+        .offset(x: size.width + gap, y: -(control + gap))
+        // Rows: remove the last, add one below it; in the row bar's column (TP-6).
         Self.stepper(
             remove: { context.removeRow(context.rows - 1) }, add: { context.insertRow(at: context.rows) },
             color: ringColor, canRemove: context.rows > 1, axis: .vertical, metrics: metrics
         )
-        .offset(x: -(bar + gap), y: size.height + gap)
+        .offset(x: -(control + gap), y: size.height + gap)
         // Merge the selection, or unmerge the focused merged cell.
         if context.canMergeSelection {
             Self.textButton("Merge", color: ringColor, metrics: metrics) { context.mergeSelection() }
@@ -176,14 +184,14 @@ public struct NoteStandardTableEditing: View {
     private static func textButton(_ title: String, color: Color, metrics: Metrics, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Text(title)
-                .padding(.horizontal, metrics.font * 0.6)
-                .frame(height: metrics.button)
+                .padding(.horizontal, metrics.font)
+                .frame(height: metrics.control)
                 .contentShape(Capsule())
         }
         .buttonStyle(.plain)
         .font(.system(size: metrics.font, weight: .semibold))
         .foregroundStyle(color)
-        .background(Capsule().strokeBorder(color, lineWidth: metrics.line))
+        .glassEffect(.regular.interactive(), in: Capsule())
         .fixedSize()
     }
 
@@ -200,24 +208,33 @@ public struct NoteStandardTableEditing: View {
             }
     }
 
-    private static func header(_ title: String, isSelected: Bool, metrics: Metrics) -> some View {
+    /// A name in a bar: a tinted capsule while its column or row is selected (TP-7).
+    private static func header(_ title: String, isSelected: Bool, color: Color, metrics: Metrics) -> some View {
         Text(title)
-            .font(.system(size: metrics.font))
-            .foregroundStyle(.secondary)
+            .font(.system(size: metrics.font, weight: isSelected ? .semibold : .regular))
+            .foregroundStyle(isSelected ? color : .secondary)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(isSelected ? Color.secondary.opacity(0.25) : Color.secondary.opacity(0.08))
-            .overlay { Rectangle().strokeBorder(Color.secondary.opacity(0.35), lineWidth: 0.5 * metrics.line) }
+            .background {
+                if isSelected {
+                    Capsule().fill(color.opacity(0.22)).padding(metrics.gap / 2)
+                }
+            }
             .contentShape(Rectangle())
     }
 
+    /// − and + in one glass capsule, as thick as the bars (TP-4, TP-7).
     private static func stepper(
         remove: @escaping () -> Void, add: @escaping () -> Void, color: Color, canRemove: Bool,
         axis: Axis, metrics: Metrics
     ) -> some View {
         let buttons = Group {
-            Button(action: remove) { Text("−").frame(width: metrics.button, height: metrics.button).contentShape(Rectangle()) }
-                .disabled(!canRemove)
-            Button(action: add) { Text("+").frame(width: metrics.button, height: metrics.button).contentShape(Rectangle()) }
+            Button(action: remove) {
+                Image(systemName: "minus").frame(width: metrics.control, height: metrics.control).contentShape(Rectangle())
+            }
+            .disabled(!canRemove)
+            Button(action: add) {
+                Image(systemName: "plus").frame(width: metrics.control, height: metrics.control).contentShape(Rectangle())
+            }
         }
         return Group {
             if axis == .vertical {
@@ -227,9 +244,9 @@ public struct NoteStandardTableEditing: View {
             }
         }
         .buttonStyle(.plain)
-        .font(.system(size: metrics.font * 1.2, weight: .semibold))
+        .font(.system(size: metrics.font, weight: .semibold))
         .foregroundStyle(color)
-        .background(Capsule().strokeBorder(color, lineWidth: metrics.line))
+        .glassEffect(.regular.interactive(), in: Capsule())
     }
 
     /// Thin drag targets on the right border of every column and the bottom border of

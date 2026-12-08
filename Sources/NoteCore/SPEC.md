@@ -2366,9 +2366,15 @@ side by side like the row buttons.
   selected: every cell is in the selection, the active cell stays where it was, no text is
   edited (TT-4). Like a row or column selection it holds while the active cell stays.
 - TP-4 The standard UI (`NoteStandardTableEditing`) keeps its controls at a size on the screen,
-  whatever the zoom (TP-1): the column and row bars and the corner where they meet are 22
-  points thick with their names at 11 points, the − / + buttons 28 points, 4 points from the
-  table.
+  whatever the zoom (TP-1), and every control is one size: the column bar, the row bar, the
+  corner and each − / + button are 28 points thick, with names at 12 points, 6 points from the
+  table. The column buttons sit on the column bar's line and the row buttons in the row bar's
+  column, so nothing stands out of the bars' lines (2026-12-08, the person, on bars of 22 and
+  buttons of 28: "サイズもあってない").
+- TP-7 The controls are Liquid Glass (`glassEffect`): the bars are glass capsules holding the
+  names, a selected name a tinted capsule in them; the corner, the − / + buttons and Merge are
+  interactive glass, the corner tinted while the table is selected (2026-12-08, the person: "UIは
+  リキッドグラスにすると言っているはずだし"; the first version drew outlines and gray fills).
 - TP-5 Its corner selects the table on a tap (TP-2, TP-3) and moves it on a drag (TT-7); while
   the table is selected every column name and row number shows selected, and the tint covers
   the table.
