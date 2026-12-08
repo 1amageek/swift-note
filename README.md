@@ -30,7 +30,7 @@ content, connectors between contents, Apple Pencil ink, and tables — drawn thr
 ```swift
 // Package.swift
 dependencies: [
-    .package(url: "https://github.com/1amageek/swift-note.git", from: "0.4.0"),
+    .package(url: "https://github.com/1amageek/swift-note.git", from: "0.5.0"),
 ],
 targets: [
     .target(name: "App", dependencies: [.product(name: "SwiftNote", package: "swift-note")]),
