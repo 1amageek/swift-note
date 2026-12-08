@@ -213,6 +213,32 @@ extension WindowHostedTests {
             #expect(board.table == original)
         }
 
+        @Test("The app moving the focus through its binding collapses a row or column selection to the focused cell (TE-3)", .timeLimit(.minutes(1)))
+        func appFocusCollapsesSelection() throws {
+            let board = Board()
+            board.focus = NoteTableCell(row: 0, column: 0)
+            let window = Self.makeWindow(board)
+            defer { window.close() }
+            board.editing = "table"
+            WindowHostedTests.waitUntil(timeout: 2, in: window) { board.context != nil }
+
+            try #require(board.context).selectRow(1)
+            WindowHostedTests.waitUntil(timeout: 1, in: window) { board.context?.selectionKind == .row(1) }
+            #expect(board.context?.selectionKind == .row(1))
+
+            // The app moves the focus itself: the row is no longer what the person selected.
+            let elsewhere = NoteTableCell(row: 2, column: 2)
+            board.focus = elsewhere
+            WindowHostedTests.waitUntil(timeout: 1, in: window) { board.context?.focused == elsewhere }
+            #expect(board.context?.focused == elsewhere)
+            #expect(board.context?.selectionKind == .cell, "a stale row selection is not kept")
+            #expect(board.context?.selection == NoteTableCellRange(elsewhere, elsewhere))
+
+            try #require(board.context).selectColumn(0)
+            WindowHostedTests.waitUntil(timeout: 1, in: window) { board.context?.selectionKind == .column(0) }
+            #expect(board.context?.selectionKind == .column(0), "selecting again after the move works")
+        }
+
         @Test("The standard UI: a click focuses the clicked cell (UI-6)", .timeLimit(.minutes(1)))
         func standardClickFocus() async {
             let board = Board()

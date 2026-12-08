@@ -23,13 +23,17 @@ struct NoteTableEditingView: View {
     @Environment(\.noteEditingStartPoint) private var startPoint
     @Environment(\.noteEndEditing) private var endEditing
     @State private var localFocus: NoteTableCell?
-    @State private var selectionTarget: SelectionTarget?
+    /// What the person selected, and the focus it was selected with: a cell, row or column
+    /// selection holds only while the focus stays there, so a focus the app moves through its
+    /// binding collapses it (TE-3). An extent has no focus of its own: a drag moves the focus
+    /// and sets the extent in one event, and the extent is from whatever cell is focused.
+    @State private var selectionTarget: (target: SelectionTarget, focus: NoteTableCell?)?
 
     private var focused: NoteTableCell? { focus?.wrappedValue ?? localFocus }
 
     /// Focuses a cell; ordinary focus moves collapse the selection to it.
     private func setFocus(_ cell: NoteTableCell, selection: SelectionTarget? = nil) {
-        selectionTarget = selection
+        selectionTarget = selection.map { ($0, cell) }
         if let focus { focus.wrappedValue = cell } else { localFocus = cell }
     }
 
@@ -42,7 +46,7 @@ struct NoteTableEditingView: View {
             selection = nil
         case .extent:
             // A drag can move focus and set its extent in the same event.
-            selectionTarget = target
+            selectionTarget = (target, nil)
             return
         case .row(let row):
             preferred = NoteTableCell(row: row, column: cell.column)
@@ -56,7 +60,7 @@ struct NoteTableEditingView: View {
         if layout.held[anchor] == nil {
             setFocus(anchor, selection: selection)
         } else {
-            selectionTarget = target
+            selectionTarget = (target, cell)
         }
     }
 
@@ -68,7 +72,9 @@ struct NoteTableEditingView: View {
         // TS-8: a focus on a holding cell means the next one that takes text.
         let wanted = (focused ?? NoteTableCell(row: 0, column: 0)).clamped(rows: rows, columns: columns)
         let cell = layout.focusable(wanted) ?? layout.range(of: wanted).anchor
-        let (kind, range) = (selectionTarget ?? .cell(cell)).resolve(in: layout, focused: cell)
+        // A selection made with another focus is stale: the app moved the focus.
+        let current = selectionTarget.flatMap { $0.focus == nil || $0.focus == cell ? $0.target : nil }
+        let (kind, range) = (current ?? .cell(cell)).resolve(in: layout, focused: cell)
         ui(context(layout: layout, cell: cell, selection: range, kind: kind))
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             .onAppear {
