@@ -434,6 +434,28 @@ A click on the surface makes the macOS host the first responder so the Delete
 key reaches it; the live editor is a subview and keeps its own clicks. On iOS the
 host becomes first responder on a press (Stage 3g G-1, G-2; checked on an iPad).
 
+## Paste (2026-12-08)
+
+The surface answers the platform's paste action (`paste:`: Command-V, and Edit › Paste
+on macOS) from the responder chain, as it answers Delete. What is pasted is the app's:
+NoteCore does not read the pasteboard and creates no content.
+
+| From | Event | Condition | Effects |
+|---|---|---|---|
+| idle | the paste action reaches the surface | editing = nil, not read-only, the app gave `onNotePaste` and its `canPaste` is true | call the app's `perform` once |
+| idle | the platform asks whether paste is possible (menu validation, `canPerformAction`) | same | answer true; otherwise false, so Edit › Paste is disabled and the action goes on up the chain |
+| editing / any active interaction | the paste action | — | not taken: the editor (first responder while editing) pastes into its text |
+
+- P-1: `perform` is called only while idle, not editing and not read-only, and only after
+  `canPaste` answered true for that action.
+- P-2: NoteCore emits no edit and writes no selection for a paste.
+
+| Contract | Evidence |
+|---|---|
+| A paste after a click calls `perform` once and emits no edit; with `canPaste` false the surface answers no paste, so Edit › Paste finds no target (macOS, the responder chain of a real window) | `NoteInteractionIntegrationTests.pasteAction` |
+| While a text is edited the text view is the paste target and `perform` is not called | `NoteTextIntegrationTests.pasteWhileEditing` |
+| iOS answers `canPerformAction(paste:)` and calls `perform` by the same rule | `SurfaceHostView` (compiled for iOS; not run on a device) |
+
 ---
 
 # NoteCore — Stage 2d Contract (Text Sizing)

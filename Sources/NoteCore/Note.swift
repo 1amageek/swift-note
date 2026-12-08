@@ -26,6 +26,7 @@ public struct Note<ID: Hashable & Sendable, Contents: NoteContent>: View where C
     private var editHandler: ((NoteEdit<ID>) -> Void)?
     private var interactionHandler: ((NoteInteractionEvent<ID>) -> Void)?
     private var tapHandler: ((NoteTap<ID>) -> Void)?
+    private var pasteHandling: NotePasteHandling?
     private var drop: NoteSurface<ID>.DropHandling?
     private var connectorAccessory: ((NoteConnectorAccessoryContext<ID>) -> AnyView)?
     private var overlays: [(alignment: Alignment, view: AnyView)] = []
@@ -106,6 +107,7 @@ public struct Note<ID: Hashable & Sendable, Contents: NoteContent>: View where C
         if index.hasHeldContents { state.scheduleSlotFit() }
         state.viewportBinding = viewport
         state.isReadOnly = configuration.isReadOnly
+        state.pasteHandling = pasteHandling
         state.allowsPan = configuration.allowsPan
         state.allowsZoom = configuration.allowsZoom
         viewportController?.attach(state: state, index: index, limits: configuration.zoomLimits)
@@ -149,6 +151,8 @@ public struct Note<ID: Hashable & Sendable, Contents: NoteContent>: View where C
                 state.pressIsAdditive = additive
             },
             onEscape: { state.endEditing() },
+            canPaste: { state.canPaste() },
+            onPaste: { state.paste() },
             isEditing: (editing?.wrappedValue ?? nil) != nil,
             inputExtensions: inputExtensions,
             viewport: { state.viewport },
@@ -500,6 +504,16 @@ public struct Note<ID: Hashable & Sendable, Contents: NoteContent>: View where C
     public func onNoteDrop(of types: [UTType], perform handler: @escaping (NoteDrop<ID>) -> Bool) -> Note {
         var copy = self
         copy.drop = NoteSurface<ID>.DropHandling(types: types, handler: handler)
+        return copy
+    }
+
+    /// Takes the platform's paste action (Command-V, Edit › Paste) on the surface while it is
+    /// idle and nothing is edited (SPEC, Paste). `canPaste` says whether the app has something
+    /// to paste now (it decides whether Edit › Paste is enabled); `perform` pastes it. The note
+    /// does not read the pasteboard and emits no edit: what is pasted is the app's.
+    public func onNotePaste(canPaste: @escaping @MainActor () -> Bool, perform: @escaping @MainActor () -> Void) -> Note {
+        var copy = self
+        copy.pasteHandling = NotePasteHandling(canPaste: canPaste, perform: perform)
         return copy
     }
 

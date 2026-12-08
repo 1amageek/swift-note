@@ -17,6 +17,10 @@ final class SurfaceHostView<Content: View>: UIView, UIGestureRecognizerDelegate 
     var onDelete: (@MainActor () -> Bool)?
     /// The Escape key outside text input (G-2); true when the note handled it.
     var onEscape: (@MainActor () -> Bool)?
+    /// Whether the paste action is the note's now (SPEC, Paste).
+    var canPaste: (@MainActor () -> Bool)?
+    /// The paste action reached the surface; true when the app pasted.
+    var onPaste: (@MainActor () -> Bool)?
     private let presses = PressObserver()
     /// The last tap, for the double-tap distance (G-3).
     private var lastTap: CGPoint?
@@ -112,6 +116,17 @@ final class SurfaceHostView<Content: View>: UIView, UIGestureRecognizerDelegate 
         let command = UIKeyCommand(input: input, modifierFlags: [], action: action)
         command.wantsPriorityOverSystemBehavior = true
         return command
+    }
+
+    /// The paste action (Command-V on a hardware keyboard) is the note's only while it can
+    /// paste; otherwise it goes on up the responder chain (SPEC, Paste).
+    override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
+        if action == #selector(UIResponderStandardEditActions.paste(_:)) { return canPaste?() ?? false }
+        return super.canPerformAction(action, withSender: sender)
+    }
+
+    override func paste(_ sender: Any?) {
+        _ = onPaste?()
     }
 
     @objc func deleteKey() {

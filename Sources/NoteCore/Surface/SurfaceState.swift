@@ -38,6 +38,8 @@ final class SurfaceState<ID: Hashable & Sendable> {
     @ObservationIgnored private(set) var isViewportGestureActive = false
     /// Read-only (Stage 3b RO-1), set by `Note` from its configuration.
     @ObservationIgnored var isReadOnly = false
+    /// The app's paste handling (`onNotePaste`), set by `Note`.
+    @ObservationIgnored var pasteHandling: NotePasteHandling?
     /// The user may pan and zoom (Stage 3c V-6), set by `Note` from its configuration.
     @ObservationIgnored var allowsPan = true
     @ObservationIgnored var allowsZoom = true
@@ -480,6 +482,21 @@ final class SurfaceState<ID: Hashable & Sendable> {
         let effects = machine.deleteSelection(selection: selection, editing: editing, presentInDataOrder: presentInDataOrder)
         apply(effects)
         return !effects.isEmpty
+    }
+
+    /// Whether the paste action is the note's now (P-1): the app handles pastes and can paste,
+    /// the note is idle, not editing and not read-only.
+    func canPaste() -> Bool {
+        guard let pasteHandling, !isReadOnly, machine.acceptsPaste(editing: editing) else { return false }
+        return pasteHandling.canPaste()
+    }
+
+    /// The paste action reached the surface: the app pastes when `canPaste()` holds (P-1).
+    /// NoteCore emits no edit (P-2). Returns whether the app was called.
+    func paste() -> Bool {
+        guard canPaste(), let pasteHandling else { return false }
+        pasteHandling.perform()
+        return true
     }
 
     /// Escape while editing. Returns whether editing ended.

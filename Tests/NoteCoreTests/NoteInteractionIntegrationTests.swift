@@ -27,6 +27,9 @@ extension WindowHostedTests {
         var selection: Set<String> = []
         var edits: [NoteEdit<String>] = []
         var events: [NoteInteractionEvent<String>] = []
+        /// Whether the app has something to paste, and how many pastes it was asked for.
+        var canPaste = true
+        var pastes = 0
 
         func apply(_ edit: NoteEdit<String>) {
             edits.append(edit)
@@ -52,7 +55,19 @@ extension WindowHostedTests {
             }
             .onNoteEdit { board.apply($0) }
             .onNoteInteraction { board.events.append($0) }
+            .onNotePaste(canPaste: { board.canPaste }, perform: { board.pastes += 1 })
         }
+    }
+
+    /// The first responder in the window's chain that answers `action`, as the menu finds
+    /// its target (without making the test window key).
+    static func target(of action: Selector, in window: NSWindow) -> NSResponder? {
+        var responder = window.firstResponder
+        while let current = responder {
+            if current.responds(to: action) { return current }
+            responder = current.nextResponder
+        }
+        return nil
     }
 
     static let size = CGSize(width: 400, height: 300)
@@ -199,6 +214,27 @@ extension WindowHostedTests {
         WindowHostedTests.waitUntil(in: window) { !board.edits.isEmpty }
         #expect(board.edits == [.delete(["b"])])
         #expect(board.cards.map(\.id) == ["a"])
+    }
+
+    @Test("After a click the surface takes the paste action and asks the app once; with nothing to paste it does not answer (SPEC, Paste)", .timeLimit(.minutes(1)))
+    func pasteAction() {
+        let board = Board()
+        let window = Self.makeWindow(board)
+        defer { window.close() }
+        Self.mouse(.leftMouseDown, CGPoint(x: 160, y: 250), in: window)
+        Self.mouse(.leftMouseUp, CGPoint(x: 160, y: 250), in: window)
+        let paste = #selector(NSText.paste(_:))
+        WindowHostedTests.waitUntil(in: window) { Self.target(of: paste, in: window) != nil }
+        let surface = Self.target(of: paste, in: window)
+        #expect(surface != nil, "the surface answers the paste action")
+        surface?.tryToPerform(paste, with: nil)
+        #expect(board.pastes == 1)
+        #expect(board.edits.isEmpty && board.selection.isEmpty, "the note itself emits no edit (P-2)")
+
+        board.canPaste = false
+        #expect(Self.target(of: paste, in: window) == nil, "nothing to paste: Edit › Paste finds no target and is disabled")
+        #expect(window.firstResponder?.tryToPerform(paste, with: nil) == false)
+        #expect(board.pastes == 1)
     }
 
     @Test("Overlapping contents: the later one in data order is in front and wins the click", .timeLimit(.minutes(1)))

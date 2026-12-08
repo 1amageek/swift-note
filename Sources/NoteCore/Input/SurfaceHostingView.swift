@@ -17,8 +17,23 @@ final class SurfaceHostingView<Content: View>: NSHostingView<Content> {
     /// Receives AppKit's click count of each press and its point in this view's flipped
     /// coordinates (the surface's local space).
     var onPress: (@MainActor (Int, CGPoint, Bool) -> Void)?
+    /// Whether the paste action is the note's now (SPEC, Paste).
+    var canPaste: (@MainActor () -> Bool)?
+    /// The paste action reached the surface; true when the app pasted.
+    var onPaste: (@MainActor () -> Bool)?
 
     override var acceptsFirstResponder: Bool { true }
+
+    /// The paste action (Command-V, Edit › Paste) answers only while the note can paste, so
+    /// otherwise it goes on up the responder chain and Edit › Paste is disabled (SPEC, Paste).
+    override func responds(to aSelector: Selector!) -> Bool {
+        if aSelector == #selector(paste(_:)) { return canPaste?() ?? false }
+        return super.responds(to: aSelector)
+    }
+
+    @objc func paste(_ sender: Any?) {
+        _ = onPaste?()
+    }
 
     /// A click on the surface (not on the live editor, which is a subview and receives
     /// its own clicks) gives the surface keyboard focus, so Delete reaches it.

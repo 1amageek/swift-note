@@ -30,6 +30,7 @@ extension WindowHostedTests {
         /// Double clicks (taps of count 2).
         var doubleClicks: [NoteTap<String>] = []
         var edits: [NoteEdit<String>] = []
+        var pastes = 0
 
         func text(for id: String) -> Binding<String> {
             Binding(
@@ -57,6 +58,7 @@ extension WindowHostedTests {
             }
             .onNoteTap { tap in if tap.count == 2 { board.doubleClicks.append(tap) } }
             .onNoteEdit { board.edits.append($0) }
+            .onNotePaste(canPaste: { true }, perform: { board.pastes += 1 })
         }
     }
 
@@ -210,6 +212,23 @@ extension WindowHostedTests {
         WindowHostedTests.waitUntil(in: window) { board.items[0].text == "Titl" }
         #expect(board.items[0].text == "Titl")
         #expect(board.edits.isEmpty)
+    }
+
+    @Test("While a text is edited the paste action is the text's, not the note's (SPEC, Paste)", .timeLimit(.minutes(1)))
+    func pasteWhileEditing() {
+        let board = Board()
+        let window = Self.makeWindow(board)
+        defer { window.close() }
+        Self.click(CGPoint(x: 80, y: 60), count: 2, in: window)
+        WindowHostedTests.waitUntil(in: window) { board.editing == "title" && window.firstResponder is NSTextView }
+        // The target the menu would send Paste to, found without pasting (the test does not
+        // read the person's pasteboard).
+        var responder = window.firstResponder
+        while let current = responder, !current.responds(to: #selector(NSText.paste(_:))) {
+            responder = current.nextResponder
+        }
+        #expect(responder is NSTextView, "the editor takes Paste")
+        #expect(board.pastes == 0)
     }
 }
 }

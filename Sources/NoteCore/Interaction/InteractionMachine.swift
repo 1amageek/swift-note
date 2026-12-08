@@ -413,6 +413,11 @@ struct InteractionMachine<ID: Hashable & Sendable> {
     /// Ignored while editing (the key belongs to the editor) and during an interaction.
     ///
     /// - Parameter presentInDataOrder: the given IDs that are present, in data order.
+    /// Whether a paste may be taken now (P-1): idle and not editing.
+    func acceptsPaste(editing: ID?) -> Bool {
+        mode == .idle && editing == nil
+    }
+
     func deleteSelection(selection: Set<ID>, editing: ID?, presentInDataOrder: (Set<ID>) -> [ID]) -> [Effect] {
         guard mode == .idle, editing == nil else { return [] }
         let ids = presentInDataOrder(selection)

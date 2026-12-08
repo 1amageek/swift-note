@@ -23,6 +23,10 @@ struct SurfaceInputHost<Content: View>: NSViewRepresentable {
     let onPress: @MainActor (Int, CGPoint, Bool) -> Void
     /// Escape while the surface has keyboard focus; returns true when handled.
     let onEscape: @MainActor () -> Bool
+    /// Whether the paste action is the note's now (SPEC, Paste).
+    let canPaste: @MainActor () -> Bool
+    /// The paste action reached the surface; returns true when the app pasted.
+    let onPaste: @MainActor () -> Bool
     /// True while a content is edited; when it turns false the host resigns keyboard focus
     /// held inside it, so typing cannot reach an editor SwiftUI has not removed yet.
     let isEditing: Bool
@@ -52,6 +56,8 @@ struct SurfaceInputHost<Content: View>: NSViewRepresentable {
         hosting.onDelete = onDelete
         hosting.onPress = onPress
         hosting.onEscape = onEscape
+        hosting.canPaste = canPaste
+        hosting.onPaste = onPaste
         let host = NoteInputHost(
             view: view, overlayView: view.overlayView, viewport: viewport, hitTest: hitTest, claimChanged: claimChanged
         )
@@ -68,6 +74,8 @@ struct SurfaceInputHost<Content: View>: NSViewRepresentable {
         hosting.onDelete = onDelete
         hosting.onPress = onPress
         hosting.onEscape = onEscape
+        hosting.canPaste = canPaste
+        hosting.onPaste = onPaste
         hosting.rootView = content
         hosting.setEditing(isEditing)
         context.coordinator.installer?.update(inputExtensions)
@@ -96,6 +104,10 @@ struct SurfaceInputHost<Content: View>: UIViewRepresentable {
     let onPress: @MainActor (Int, CGPoint, Bool) -> Void
     /// The Escape key outside text input (G-2).
     let onEscape: @MainActor () -> Bool
+    /// Whether the paste action is the note's now (SPEC, Paste).
+    let canPaste: @MainActor () -> Bool
+    /// The paste action reached the surface; returns true when the app pasted.
+    let onPaste: @MainActor () -> Bool
     /// True while a content is edited; when it turns false the host ends text editing
     /// inside it.
     let isEditing: Bool
@@ -125,6 +137,8 @@ struct SurfaceInputHost<Content: View>: UIViewRepresentable {
         view.onPress = onPress
         view.onDelete = onDelete
         view.onEscape = onEscape
+        view.canPaste = canPaste
+        view.onPaste = onPaste
         let host = NoteInputHost(
             view: view, overlayView: view.overlayView, viewport: viewport, hitTest: hitTest, claimChanged: claimChanged
         )
@@ -141,6 +155,8 @@ struct SurfaceInputHost<Content: View>: UIViewRepresentable {
         uiView.onPress = onPress
         uiView.onDelete = onDelete
         uiView.onEscape = onEscape
+        uiView.canPaste = canPaste
+        uiView.onPaste = onPaste
         uiView.hosting.rootView = content
         uiView.setEditing(isEditing)
         context.coordinator.installer?.update(inputExtensions)
