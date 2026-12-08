@@ -28,8 +28,10 @@ struct SurfaceInputHost<Content: View>: NSViewRepresentable {
     /// The paste action reached the surface, with the screen point it was asked at (the
     /// long press's on iOS, else nil); returns true when the app pasted.
     let onPaste: @MainActor (CGPoint?) -> Bool
-    /// A press on empty space was held (SPEC, Paste): iOS only, the Mac has no long-press menu.
-    let onMenuPress: @MainActor (CGPoint) -> Bool
+    /// A press was held (SPEC, Paste and Copy): iOS only, the Mac has no long-press menu.
+    let onMenuPress: @MainActor (CGPoint) -> NoteHeldMenu?
+    /// Copy, cut and duplicate (SPEC, Copy).
+    let copyActions: NoteHostCopyActions
     /// True while a content is edited; when it turns false the host resigns keyboard focus
     /// held inside it, so typing cannot reach an editor SwiftUI has not removed yet.
     let isEditing: Bool
@@ -64,6 +66,7 @@ struct SurfaceInputHost<Content: View>: NSViewRepresentable {
         hosting.onEscape = onEscape
         hosting.canPaste = canPaste
         hosting.onPaste = onPaste
+        hosting.copyActions = copyActions
         let host = NoteInputHost(
             view: view, overlayView: view.overlayView, viewport: viewport, hitTest: hitTest, claimChanged: claimChanged
         )
@@ -82,6 +85,7 @@ struct SurfaceInputHost<Content: View>: NSViewRepresentable {
         hosting.onEscape = onEscape
         hosting.canPaste = canPaste
         hosting.onPaste = onPaste
+        hosting.copyActions = copyActions
         hosting.rootView = content
         hosting.setEditing(isEditing)
         hosting.takeKeys(revision: keysRevision)
@@ -116,8 +120,10 @@ struct SurfaceInputHost<Content: View>: UIViewRepresentable {
     /// The paste action reached the surface, with the screen point it was asked at (the
     /// long press's on iOS, else nil); returns true when the app pasted.
     let onPaste: @MainActor (CGPoint?) -> Bool
-    /// A press on empty space was held (iOS, SPEC, Paste): true when the menu opens.
-    let onMenuPress: @MainActor (CGPoint) -> Bool
+    /// A press was held (iOS, SPEC, Paste and Copy): the menu it opens on release, if any.
+    let onMenuPress: @MainActor (CGPoint) -> NoteHeldMenu?
+    /// Copy, cut and duplicate (SPEC, Copy).
+    let copyActions: NoteHostCopyActions
     /// True while a content is edited; when it turns false the host ends text editing
     /// inside it.
     let isEditing: Bool
@@ -153,6 +159,7 @@ struct SurfaceInputHost<Content: View>: UIViewRepresentable {
         view.canPaste = canPaste
         view.onPaste = onPaste
         view.onMenuPress = onMenuPress
+        view.copyActions = copyActions
         let host = NoteInputHost(
             view: view, overlayView: view.overlayView, viewport: viewport, hitTest: hitTest, claimChanged: claimChanged
         )
@@ -172,6 +179,7 @@ struct SurfaceInputHost<Content: View>: UIViewRepresentable {
         uiView.canPaste = canPaste
         uiView.onPaste = onPaste
         uiView.onMenuPress = onMenuPress
+        uiView.copyActions = copyActions
         uiView.hosting.rootView = content
         uiView.setEditing(isEditing)
         uiView.takeKeys(revision: keysRevision)

@@ -30,6 +30,10 @@ extension WindowHostedTests {
         /// Whether the app has something to paste, and how many pastes it was asked for.
         var canPaste = true
         var pastes = 0
+        /// Whether the app can copy, and what it copied and duplicated (SPEC, Copy).
+        var canCopy = true
+        var copied: [[String]] = []
+        var duplicated: [[String]] = []
 
         func apply(_ edit: NoteEdit<String>) {
             edits.append(edit)
@@ -56,6 +60,7 @@ extension WindowHostedTests {
             .onNoteEdit { board.apply($0) }
             .onNoteInteraction { board.events.append($0) }
             .onNotePaste(canPaste: { board.canPaste }, perform: { _ in board.pastes += 1 })
+            .onNoteCopy(canCopy: { _ in board.canCopy }, copy: { board.copied.append($0); return true }, duplicate: { board.duplicated.append($0) })
         }
     }
 
@@ -248,6 +253,59 @@ extension WindowHostedTests {
         #expect(Self.target(of: paste, in: window) == nil, "nothing to paste: Edit › Paste finds no target and is disabled")
         #expect(window.firstResponder?.tryToPerform(paste, with: nil) == false)
         #expect(board.pastes == 1)
+    }
+
+    @Test("Edit › Copy, Cut and a Duplicate item targeting the surface are enabled and act once by their keys; with nothing copyable they find no target (SPEC, Copy)", .timeLimit(.minutes(1)))
+    func copyActions() {
+        let board = Board()
+        let window = Self.makeWindow(board)
+        defer { window.close() }
+        Self.mouse(.leftMouseDown, CGPoint(x: 80, y: 70), in: window)
+        Self.mouse(.leftMouseUp, CGPoint(x: 80, y: 70), in: window)
+        WindowHostedTests.waitUntil(in: window) { board.selection == ["a"] }
+        let copy = #selector(NSText.copy(_:))
+        let cut = #selector(NSText.cut(_:))
+        let duplicate = #selector(SurfaceResponder.duplicate(_:))
+        WindowHostedTests.waitUntil(in: window) { Self.target(of: copy, in: window) != nil }
+        let surface = Self.target(of: copy, in: window)
+        #expect(surface != nil && Self.target(of: cut, in: window) === surface && Self.target(of: duplicate, in: window) === surface)
+        // As the menu does: the items are validated on their target and act by their keys.
+        let menu = NSMenu()
+        let items = [("Copy", copy, "c"), ("Duplicate", duplicate, "d"), ("Cut", cut, "x")].map { title, action, key in
+            let item = NSMenuItem(title: title, action: action, keyEquivalent: key)
+            item.target = surface
+            menu.addItem(item)
+            return item
+        }
+        menu.update()
+        let enabled = items.map(\.isEnabled)
+        #expect(enabled == [true, true, true], "Copy, Duplicate and Cut are enabled")
+        for (key, code) in [("c", UInt16(8)), ("d", UInt16(2)), ("x", UInt16(7))] {
+            let event = NSEvent.keyEvent(
+                with: .keyDown, location: .zero, modifierFlags: .command, timestamp: ProcessInfo.processInfo.systemUptime,
+                windowNumber: window.windowNumber, context: nil, characters: key, charactersIgnoringModifiers: key,
+                isARepeat: false, keyCode: code
+            )
+            #expect(event.map { menu.performKeyEquivalent(with: $0) } == true, "Command-\(key)")
+        }
+        #expect(board.copied == [["a"], ["a"]], "copy, then the cut's copy")
+        #expect(board.duplicated == [["a"]])
+        #expect(board.edits == [.delete(["a"])], "the cut deleted what it copied, once")
+
+        // Nothing selected now: no target, so the items are disabled.
+        WindowHostedTests.waitUntil(in: window) { board.selection.isEmpty }
+        #expect(Self.target(of: copy, in: window) == nil && Self.target(of: cut, in: window) == nil)
+        board.selection = ["b"]
+        board.canCopy = false
+        #expect(Self.target(of: copy, in: window) == nil, "nothing copyable: Edit › Copy finds no target")
+
+        // A text view inside has the keys: the surface answers none of them.
+        board.canCopy = true
+        let field = NSTextView(frame: CGRect(x: 0, y: 0, width: 10, height: 10))
+        window.contentView?.addSubview(field)
+        window.makeFirstResponder(field)
+        #expect(Self.target(of: duplicate, in: window) == nil, "Duplicate does not reach the note through a text view")
+        field.removeFromSuperview()
     }
 
     @Test("Overlapping contents: the later one in data order is in front and wins the click", .timeLimit(.minutes(1)))

@@ -27,6 +27,7 @@ public struct Note<ID: Hashable & Sendable, Contents: NoteContent>: View where C
     private var interactionHandler: ((NoteInteractionEvent<ID>) -> Void)?
     private var tapHandler: ((NoteTap<ID>) -> Void)?
     private var pasteHandling: NotePasteHandling?
+    private var copyHandling: NoteCopyHandling<ID>?
     private var drop: NoteSurface<ID>.DropHandling?
     private var connectorAccessory: ((NoteConnectorAccessoryContext<ID>) -> AnyView)?
     private var overlays: [(alignment: Alignment, view: AnyView)] = []
@@ -108,6 +109,8 @@ public struct Note<ID: Hashable & Sendable, Contents: NoteContent>: View where C
         state.viewportBinding = viewport
         state.isReadOnly = configuration.isReadOnly
         state.pasteHandling = pasteHandling
+        state.copyHandling = copyHandling
+        state.presentSelection = { [index, connectorIndex] ids in NoteDeletion.of(ids, contents: index, connectors: connectorIndex) }
         state.allowsPan = configuration.allowsPan
         state.allowsZoom = configuration.allowsZoom
         viewportController?.attach(state: state, index: index, limits: configuration.zoomLimits)
@@ -154,6 +157,10 @@ public struct Note<ID: Hashable & Sendable, Contents: NoteContent>: View where C
             canPaste: { state.canPaste() },
             onPaste: { point in state.paste(at: point) },
             onMenuPress: { _ in state.menuPress() },
+            copyActions: NoteHostCopyActions(
+                canCopy: { state.canCopy() }, canCut: { state.canCut() }, canDuplicate: { state.canDuplicate() },
+                copy: { state.copySelection() }, cut: { state.cutSelection() }, duplicate: { state.duplicateSelection() }
+            ),
             isEditing: (editing?.wrappedValue ?? nil) != nil,
             keysRevision: state.keysRevision,
             inputExtensions: inputExtensions,
@@ -520,6 +527,30 @@ public struct Note<ID: Hashable & Sendable, Contents: NoteContent>: View where C
         var copy = self
         copy.pasteHandling = NotePasteHandling(canPaste: canPaste, perform: perform)
         return copy
+    }
+
+    /// Takes the platform's copy, cut and duplicate actions on the surface (SPEC, Copy):
+    /// Command-C, Command-X and Edit › Copy and Cut; the `duplicate:` action, which the app's
+    /// own menu item or key sends (Command-D); and on iOS the Cut, Copy and Duplicate of the
+    /// menu a held press on a content opens. They act on the selected contents and connectors
+    /// as Delete takes them (a group with its members, the connectors attached), in data order,
+    /// while nothing else is under way; while a content is edited, only when its editor did not
+    /// take the action (a cell's text being typed copies its text).
+    ///
+    /// `canCopy` says whether those can be copied (it decides whether the menu items are
+    /// enabled); `copy` copies them, true when it did. A cut is a copy and then, only when it
+    /// copied, the note's own deletion of the same contents and connectors in one `.delete`
+    /// edit, as Delete makes. `duplicate` duplicates them in place (the note emits nothing);
+    /// without it there is no duplicate action. Copy works on a read-only note; cut and
+    /// duplicate do not.
+    public func onNoteCopy(
+        canCopy: @escaping @MainActor ([ID]) -> Bool,
+        copy: @escaping @MainActor ([ID]) -> Bool,
+        duplicate: (@MainActor ([ID]) -> Void)? = nil
+    ) -> Note {
+        var note = self
+        note.copyHandling = NoteCopyHandling(canCopy: canCopy, copy: copy, duplicate: duplicate)
+        return note
     }
 
     /// Receives every tap or click (count 1) and double tap or double click (count 2) with

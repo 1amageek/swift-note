@@ -486,6 +486,57 @@ system's paste action as with Command-V.
 | The long-press recognizer is fingers only and recognizes with the surface's others; the menu keeps the system's Paste only; a menu paste gives the press's point, a later one none | `NoteIOSInputTests.menuPress` (simulator; UIKit offers no touch synthesis, so the recognizer's handler is called with its states) |
 | The system's Paste in the edit menu shows no paste prompt | not verified (no device run) |
 
+## Copy (2026-12-08)
+
+The surface answers the platform's copy, cut and duplicate actions (`copy:`, `cut:`:
+Command-C, Command-X, Edit › Copy and Cut; `duplicate:`, which the app's own Duplicate item
+or Command-D sends; on iOS also the system's commands of a held press's menu). What is copied
+and how is the app's (`onNoteCopy(canCopy:copy:duplicate:)`): NoteCore reads and writes no
+pasteboard. NoteCore decides when the actions are the note's, what they act on, and removes
+what a cut copied.
+
+| From | Event | Condition | Effects |
+|---|---|---|---|
+| idle (a content may be edited) | the copy action reaches the surface | the app gave `onNoteCopy`, the selection has present contents or connectors (C-2) and `canCopy` is true for them | call `copy` once with them |
+| idle | the cut action | same, and not read-only | call `copy`; when it returns true, end the editing of one of them and emit one `.delete` of them (C-4); when false, nothing |
+| idle | the duplicate action | same, not read-only, and the app gave `duplicate` | call `duplicate` once with them; no edit |
+| idle | the platform asks whether an action is possible (menu validation, `canPerformAction`) | the condition of that action | answer true; otherwise false, so the item is disabled and the action goes on up the chain |
+| any active interaction | an action | — | not taken |
+
+- C-1: The actions are the note's only while it is idle. While a content is edited they reach
+  the note only when nothing inside it took them, and the surface answers them only while it
+  is the first responder itself: a text view being typed in is before it in the chain, and an
+  action that text view does not take (`duplicate:` on macOS; on iOS a copy with nothing
+  selected) must not pass on to the note. A table whose cell text is not being typed (Stage 3o, the
+  headers shown) leaves the keys to the surface, so its card is copied (2026-12-08, on the
+  person's word).
+- C-2: They act on the selected present contents and connectors as Delete takes them
+  (`NoteDeletion`): a content with its descendants, the connectors attached, in data order;
+  pinned contents are left out.
+- C-3: Copy works on a read-only note; cut and duplicate do not.
+- C-4: A cut is the app's copy and then, only when it copied, the note's deletion of the same
+  IDs in one `.delete` edit, as Delete makes; editing of one of them ends first.
+- C-5: Duplicate calls the app only; NoteCore emits no edit and writes no selection.
+
+### The long-press menu on a content (iOS)
+
+| From | Event | Condition | Effects |
+|---|---|---|---|
+| drag (a finger pressed a content, which the press selected) | held for the long-press duration within its allowable movement | the input not claimed, no viewport gesture, the copy action is the note's for the selection (C-1, C-2) | the release of that press is no tap; the press goes on (a move moves the content) |
+| (held) | released within 10 points of the hold | copy is still possible | the edit menu opens at the hold with the system's Cut, Copy and Duplicate the surface can perform; the surface first responder |
+| (held) | moved farther than 10 points | — | no menu: it is a drag |
+
+- C-6: A held press on empty space opens the paste menu (SPEC, Paste); on a content, the
+  selection's menu. A Pencil held still is the app's (P-4).
+
+| Contract | Evidence |
+|---|---|
+| C-1..C-5 on the state: idle, editing, read-only, a refused copy, the cut's edit | `CopyActionTests` (platform-free) |
+| Edit › Copy, Cut and a `duplicate:` item targeting the surface are enabled and their key equivalents act once; with nothing copyable they find no target (macOS, the responder chain of a real window and a real menu) | `NoteInteractionIntegrationTests.copyActions` |
+| iOS answers `canPerformAction` for copy, cut and duplicate by the same rule, only as first responder; Command-D is a key command while nothing is edited | `NoteIOSInputTests.copyActions` (simulator; the actions are called directly) |
+| A held press on a content returns `.selection` and marks its release no tap without cancelling the press; the host opens the content's menu on release within 10 points, not after a move; the menu keeps Cut, Copy and Duplicate | `CopyActionTests.held`, `NoteIOSInputTests.selectionMenu` (simulator; the recognizer's handler is called with its states) |
+| The system's Duplicate appears in a content's edit menu on a device | not verified (no device run) |
+
 ---
 
 # NoteCore — Stage 2d Contract (Text Sizing)

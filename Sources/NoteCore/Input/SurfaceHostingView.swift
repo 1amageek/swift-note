@@ -22,6 +22,8 @@ final class SurfaceHostingView<Content: View>: NSHostingView<Content> {
     /// The paste action reached the surface, with the screen point it was asked at (none on
     /// macOS); true when the app pasted.
     var onPaste: (@MainActor (CGPoint?) -> Bool)?
+    /// Copy, cut and duplicate (SPEC, Copy).
+    var copyActions = NoteHostCopyActions()
 
     override var acceptsFirstResponder: Bool { true }
 
@@ -55,7 +57,14 @@ final class SurfaceHostingView<Content: View>: NSHostingView<Content> {
     private lazy var surfaceResponder = SurfaceResponder(
         onEscape: { [weak self] in self?.onEscape?() ?? false },
         canPaste: { [weak self] in self?.canPaste?() ?? false },
-        onPaste: { [weak self] in _ = self?.onPaste?(nil) }
+        onPaste: { [weak self] in _ = self?.onPaste?(nil) },
+        copyActions: { [weak self] in
+            // Only while the surface has the keys: a text view being typed in sits before it
+            // in the chain, and an action it does not answer (`duplicate:`) must not reach the
+            // note through it (SPEC, Copy, C-1).
+            guard let self, self.window?.firstResponder === self else { return NoteHostCopyActions() }
+            return self.copyActions
+        }
     )
 
     override func viewDidMoveToSuperview() {
@@ -159,11 +168,16 @@ final class SurfaceResponder: NSResponder {
     private let onEscape: @MainActor () -> Bool
     private let canPaste: @MainActor () -> Bool
     private let onPaste: @MainActor () -> Void
+    private let copyActions: @MainActor () -> NoteHostCopyActions
 
-    init(onEscape: @escaping @MainActor () -> Bool, canPaste: @escaping @MainActor () -> Bool, onPaste: @escaping @MainActor () -> Void) {
+    init(
+        onEscape: @escaping @MainActor () -> Bool, canPaste: @escaping @MainActor () -> Bool, onPaste: @escaping @MainActor () -> Void,
+        copyActions: @escaping @MainActor () -> NoteHostCopyActions
+    ) {
         self.onEscape = onEscape
         self.canPaste = canPaste
         self.onPaste = onPaste
+        self.copyActions = copyActions
         super.init()
     }
 
@@ -177,11 +191,29 @@ final class SurfaceResponder: NSResponder {
     /// A plain responder: the menu validates nothing on it, so the item is enabled.
     override func responds(to aSelector: Selector!) -> Bool {
         if aSelector == #selector(paste(_:)) { return canPaste() }
+        // Copy, cut and duplicate likewise (SPEC, Copy, C-1): a text view being edited is
+        // found first and takes them.
+        if aSelector == #selector(copy(_:)) { return copyActions().canCopy() }
+        if aSelector == #selector(cut(_:)) { return copyActions().canCut() }
+        if aSelector == #selector(duplicate(_:)) { return copyActions().canDuplicate() }
         return super.responds(to: aSelector)
     }
 
     @objc func paste(_ sender: Any?) {
         onPaste()
+    }
+
+    @objc func copy(_ sender: Any?) {
+        _ = copyActions().copy()
+    }
+
+    @objc func cut(_ sender: Any?) {
+        _ = copyActions().cut()
+    }
+
+    /// The app's Duplicate menu item (Command-D) sends `duplicate:` to the first responder.
+    @objc func duplicate(_ sender: Any?) {
+        _ = copyActions().duplicate()
     }
 
     override func keyDown(with event: NSEvent) {

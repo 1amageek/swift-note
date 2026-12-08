@@ -427,6 +427,27 @@ struct InteractionMachine<ID: Hashable & Sendable> {
         mode == .idle && editing == nil
     }
 
+    /// Whether copy, cut and duplicate may act now (SPEC, Copy, C-1): idle. While a content
+    /// is edited they reach the note only when its editor did not take them.
+    var acceptsCopy: Bool {
+        mode == .idle
+    }
+
+    /// A cut (C-4): the copied contents and connectors are deleted in one edit, as Delete
+    /// deletes them; editing of one of them ends first.
+    func cut(_ ids: [ID], editing: ID?) -> [Effect] {
+        guard mode == .idle, !ids.isEmpty else { return [] }
+        let ends = editing.map { ids.contains($0) } == true ? Self.endEditing(editing) : []
+        return ends + [.edit(.delete(ids))]
+    }
+
+    /// The pointer presses a content and has not been released (SPEC, Copy, the long-press
+    /// menu): the press's drag, the pointer's own.
+    var isPointerDragOnContent: Bool {
+        if case .drag(let drag) = mode { return drag.owner == .pointer }
+        return false
+    }
+
     /// A press on empty space is in progress (SPEC, Paste, the long-press menu).
     var isRectangle: Bool {
         if case .rectangle = mode { return true }

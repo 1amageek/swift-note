@@ -1210,6 +1210,7 @@ struct NoteSurface<ID: Hashable & Sendable>: View {
                     isPointerDown = true
                     pressWasDoubleClick = false
                     state.pressOpenedMenu = false
+                    state.pressHeldForMenu = false
                     // T-3: with content interaction suspended a press acts on nothing.
                     guard configuration.allowsContentInteraction else { return }
                     press(at: value.startLocation, viewport: viewport)
@@ -1235,7 +1236,7 @@ struct NoteSurface<ID: Hashable & Sendable>: View {
                 // press of a double click, reported as such).
                 let moved = hypot(value.translation.width, value.translation.height)
                 var tapped: (target: NoteTap<ID>.Target, world: CGPoint)?
-                if moved < Self.tapSlop, !pressWasDoubleClick, !state.pressOpenedMenu, !state.isViewportGestureActive, !state.isInputClaimed {
+                if moved < Self.tapSlop, !pressWasDoubleClick, !state.pressOpenedMenu, !state.pressHeldForMenu, !state.isViewportGestureActive, !state.isInputClaimed {
                     let world = viewport.screenToWorld(value.startLocation)
                     let target = target(at: world, viewport: viewport)
                     state.tap(target, at: world)

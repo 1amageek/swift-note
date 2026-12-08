@@ -55,7 +55,7 @@ struct NoteIOSInputTests {
         defer { window.isHidden = true }
         let host = try #require(Self.surfaceHost(in: root))
         let inputs = (host.keyCommands ?? []).map(\.input)
-        #expect(inputs == ["\u{8}", "\u{7F}", UIKeyCommand.inputEscape])
+        #expect(inputs == ["\u{8}", "\u{7F}", UIKeyCommand.inputEscape, "d"], "and Command-D (SPEC, Copy)")
         #expect(host.canBecomeFirstResponder)
         host.deleteKey()
         #expect(edits.value == [.delete(["a"])])
@@ -109,7 +109,7 @@ struct NoteIOSInputTests {
         // The note opened the menu (its decision is PasteMenuPressTests'): released, the
         // menu is at the press and the surface takes the system's Paste.
         let decide = host.onMenuPress
-        host.onMenuPress = { _ in true }
+        host.onMenuPress = { _ in .paste }
         defer { host.onMenuPress = decide }
         host.handleMenuPress(state: .began, at: CGPoint(x: 200, y: 150))
         #expect(host.menuPoint == nil, "the menu opens on release")
@@ -128,8 +128,67 @@ struct NoteIOSInputTests {
         let paste = UICommand(title: "Paste", action: #selector(UIResponderStandardEditActions.paste(_:)))
         let copy = UICommand(title: "Copy", action: #selector(UIResponderStandardEditActions.copy(_:)))
         let suggested: [UIMenuElement] = [UIMenu(children: [copy, UIMenu(children: [paste])]), UIAction(title: "Other") { _ in }]
-        let kept = SurfaceHostView<EmptyView>.pasteOnly(suggested)
+        let kept = SurfaceHostView<EmptyView>.commands(suggested, keeping: [#selector(UIResponderStandardEditActions.paste(_:))])
         #expect(kept.count == 1 && (kept.first as? UICommand)?.action == #selector(UIResponderStandardEditActions.paste(_:)))
+    }
+
+    /// A note that copies, with what it copied and duplicated.
+    static func copyingNote(_ copied: Box<[[String]]>, selection: Box<Set<String>>) -> some View {
+        Note(selection: Binding(get: { selection.value }, set: { selection.value = $0 })) {
+            NoteContents([Item(id: "a", frame: CGRect(x: 10, y: 10, width: 50, height: 50))], frame: \.frame) { _ in Color.gray }
+        }
+        .onNoteCopy(canCopy: { _ in true }, copy: { copied.value.append($0); return true }, duplicate: { copied.value.append(["dup"] + $0) })
+    }
+
+    @Test("Copy, cut and duplicate are the note's while it can copy and the surface has the keys; Command-D is a key command (SPEC, Copy)")
+    func copyActions() throws {
+        let copied = Box<[[String]]>([])
+        let selection = Box<Set<String>>(["a"])
+        let (window, root) = Self.host(Self.copyingNote(copied, selection: selection))
+        defer { window.isHidden = true }
+        let host = try #require(Self.surfaceHost(in: root))
+        let copy = #selector(UIResponderStandardEditActions.copy(_:))
+        let duplicate = #selector(UIResponderStandardEditActions.duplicate(_:))
+        #expect(host.becomeFirstResponder())
+        #expect(host.canPerformAction(copy, withSender: nil) && host.canPerformAction(duplicate, withSender: nil))
+        #expect((host.keyCommands ?? []).contains { $0.input == "d" && $0.modifierFlags == .command && $0.action == duplicate })
+        host.copy(nil)
+        host.duplicate(nil)
+        #expect(copied.value == [["a"], ["dup", "a"]])
+        _ = host.resignFirstResponder()
+        #expect(!host.canPerformAction(copy, withSender: nil), "a text input inside has the keys: the action is not the note's")
+        selection.value = []
+        _ = host.becomeFirstResponder()
+        #expect(!host.canPerformAction(copy, withSender: nil), "nothing selected")
+    }
+
+    @Test("A content's held press opens its menu on release unless the finger moved on; the menu keeps Cut, Copy and Duplicate (SPEC, Copy)")
+    func selectionMenu() throws {
+        let copied = Box<[[String]]>([])
+        let selection = Box<Set<String>>(["a"])
+        let (window, root) = Self.host(Self.copyingNote(copied, selection: selection))
+        defer { window.isHidden = true }
+        let host = try #require(Self.surfaceHost(in: root))
+        let decide = host.onMenuPress
+        host.onMenuPress = { _ in .selection }
+        defer { host.onMenuPress = decide }
+        host.handleMenuPress(state: .began, at: CGPoint(x: 30, y: 30))
+        host.handleMenuPress(state: .changed, at: CGPoint(x: 60, y: 30))
+        host.handleMenuPress(state: .ended, at: CGPoint(x: 60, y: 30))
+        #expect(host.openMenu == nil, "moved on: a drag, no menu")
+        host.handleMenuPress(state: .began, at: CGPoint(x: 30, y: 30))
+        host.handleMenuPress(state: .changed, at: CGPoint(x: 34, y: 33))
+        host.handleMenuPress(state: .ended, at: CGPoint(x: 34, y: 33))
+        #expect(host.openMenu == .selection && host.menuPoint == nil, "the content's menu; a paste from it has no place")
+        #expect(host.isFirstResponder)
+
+        let names: [(String, Selector)] = [
+            ("Cut", #selector(UIResponderStandardEditActions.cut(_:))), ("Copy", #selector(UIResponderStandardEditActions.copy(_:))),
+            ("Paste", #selector(UIResponderStandardEditActions.paste(_:))), ("Duplicate", #selector(UIResponderStandardEditActions.duplicate(_:))),
+        ]
+        let suggested: [UIMenuElement] = [UIMenu(children: names.map { UICommand(title: $0.0, action: $0.1) })]
+        let kept = SurfaceHostView<EmptyView>.commands(suggested, keeping: SurfaceHostView<EmptyView>.selectionActions)
+        #expect(kept.compactMap { ($0 as? UICommand)?.title } == ["Cut", "Copy", "Duplicate"])
     }
 
     @Test("A second tap counts as a double tap only near the first (G-3)")

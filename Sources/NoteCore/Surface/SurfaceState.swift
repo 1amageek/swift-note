@@ -43,6 +43,14 @@ final class SurfaceState<ID: Hashable & Sendable> {
     /// The current press opened the long-press menu: its moves and release act on nothing
     /// and it is no tap. Reset when the next press begins.
     @ObservationIgnored var pressOpenedMenu = false
+    /// The app's copy handling (`onNoteCopy`), set by `Note`.
+    @ObservationIgnored var copyHandling: NoteCopyHandling<ID>?
+    /// The selected present contents and connectors in data order, as Delete takes them
+    /// (C-2); set by `Note`.
+    @ObservationIgnored var presentSelection: (Set<ID>) -> [ID] = { _ in [] }
+    /// The current press on a content was held for its menu (SPEC, Copy): its release is no
+    /// tap; it still moves the content if the finger moves. Reset when the next press begins.
+    @ObservationIgnored var pressHeldForMenu = false
     /// The user may pan and zoom (Stage 3c V-6), set by `Note` from its configuration.
     @ObservationIgnored var allowsPan = true
     @ObservationIgnored var allowsZoom = true
@@ -526,15 +534,71 @@ final class SurfaceState<ID: Hashable & Sendable> {
         return true
     }
 
-    /// A press on empty space was held (SPEC, Paste, the long-press menu): when the menu may
-    /// open (nothing edited, not read-only, the input not claimed, no viewport gesture, the
-    /// app can paste), the rectangle is cancelled without a selection, the press's release is
-    /// no tap, and true is returned so the host opens the menu. Otherwise nothing changes.
-    func menuPress() -> Bool {
-        guard machine.isRectangle, editing == nil, !isReadOnly, !isInputClaimed, !isViewportGestureActive,
-              let pasteHandling, pasteHandling.canPaste() else { return false }
-        cancelInteraction()
-        pressOpenedMenu = true
+    /// A press was held (SPEC, Paste and Copy, the long-press menu). On empty space, when the
+    /// paste menu may open (nothing edited, not read-only, the input not claimed, no viewport
+    /// gesture, the app can paste), the rectangle is cancelled without a selection, the press's
+    /// release is no tap, and `.paste` is returned. On a content the press selected, when the
+    /// selection can be copied (C-6), its release is no tap and `.selection` is returned; the
+    /// press goes on. Otherwise nothing changes.
+    func menuPress() -> NoteHeldMenu? {
+        guard !isInputClaimed, !isViewportGestureActive else { return nil }
+        if machine.isRectangle {
+            guard editing == nil, !isReadOnly, let pasteHandling, pasteHandling.canPaste() else { return nil }
+            cancelInteraction()
+            pressOpenedMenu = true
+            return .paste
+        }
+        // The press is still under way; the menu's actions are checked again when it opens.
+        guard machine.isPointerDragOnContent, copyTargets(duringPress: true) != nil else { return nil }
+        pressHeldForMenu = true
+        return .selection
+    }
+
+    // MARK: - Copy (SPEC, Copy)
+
+    /// What copy, cut and duplicate act on now (C-1, C-2): the selected present contents and
+    /// connectors, when the app handles copies, the note is idle (or, `duringPress`, a press
+    /// is held for its menu) and the app can copy them.
+    private func copyTargets(duringPress: Bool = false) -> [ID]? {
+        guard let copyHandling, duringPress || machine.acceptsCopy else { return nil }
+        let ids = presentSelection(selection)
+        guard !ids.isEmpty, copyHandling.canCopy(ids) else { return nil }
+        return ids
+    }
+
+    /// Whether the copy action is the note's now (C-1); also while read-only (C-3).
+    func canCopy() -> Bool {
+        copyTargets() != nil
+    }
+
+    /// Whether the cut action is the note's now (C-1, C-3).
+    func canCut() -> Bool {
+        !isReadOnly && copyTargets() != nil
+    }
+
+    /// Whether the duplicate action is the note's now (C-1, C-3, C-5).
+    func canDuplicate() -> Bool {
+        !isReadOnly && copyHandling?.duplicate != nil && copyTargets() != nil
+    }
+
+    /// The copy action: the app copies the selection. True when it did.
+    func copySelection() -> Bool {
+        guard let ids = copyTargets(), let copyHandling else { return false }
+        return copyHandling.copy(ids)
+    }
+
+    /// The cut action (C-4): the app copies the selection and, only when it did, the note
+    /// deletes it in one edit, as Delete does. True when it was cut.
+    func cutSelection() -> Bool {
+        guard !isReadOnly, let ids = copyTargets(), let copyHandling, copyHandling.copy(ids) else { return false }
+        apply(machine.cut(ids, editing: editing))
+        return true
+    }
+
+    /// The duplicate action (C-5): the app duplicates the selection; the note emits nothing.
+    func duplicateSelection() -> Bool {
+        guard !isReadOnly, let ids = copyTargets(), let duplicate = copyHandling?.duplicate else { return false }
+        duplicate(ids)
         return true
     }
 

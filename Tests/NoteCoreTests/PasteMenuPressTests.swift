@@ -30,7 +30,7 @@ struct PasteMenuPressTests {
         let state = Self.state(app)
         state.adopt(Viewport(offset: CGPoint(x: 100, y: 50), zoom: 2), limits: 0.1...8)
         state.pressEmpty(additive: false, at: CGPoint(x: 10, y: 10))
-        #expect(state.menuPress())
+        #expect(state.menuPress() == .paste)
         #expect(state.machine.mode == .idle, "the rectangle is cancelled")
         #expect(state.pressOpenedMenu, "its release is no tap")
         #expect(app.selection == ["a"], "no selection is written (P-2)")
@@ -45,28 +45,28 @@ struct PasteMenuPressTests {
     func refuses() {
         let app = App()
         let state = Self.state(app)
-        #expect(!state.menuPress(), "idle: no press on empty space")
+        #expect(state.menuPress() == nil, "idle: no press on empty space")
 
         state.pressContent("a", additive: false, at: .zero, framesInDataOrder: { ids in ids.map { ($0, CGRect(x: 0, y: 0, width: 10, height: 10)) } })
-        #expect(!state.menuPress(), "a hold on content moves it")
+        #expect(state.menuPress() == nil, "a hold on content moves it (the app copies nothing)")
         state.cancelInteraction()
 
         app.canPaste = false
         state.pressEmpty(additive: false, at: .zero)
-        #expect(!state.menuPress())
+        #expect(state.menuPress() == nil)
         #expect(state.machine.isRectangle && !state.pressOpenedMenu, "nothing to paste: the rectangle goes on")
         state.cancelInteraction()
         app.canPaste = true
 
         state.isReadOnly = true
         state.pressEmpty(additive: false, at: .zero)
-        #expect(!state.menuPress())
+        #expect(state.menuPress() == nil)
         state.cancelInteraction()
         state.isReadOnly = false
 
         state.setInputClaimed(true)
         state.pressEmpty(additive: false, at: .zero)
-        #expect(!state.menuPress(), "a claimed input (ink) is the extension's")
+        #expect(state.menuPress() == nil, "a claimed input (ink) is the extension's")
         state.setInputClaimed(false)
         state.cancelInteraction()
         #expect(app.pasted.isEmpty)

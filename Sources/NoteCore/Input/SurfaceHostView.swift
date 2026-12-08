@@ -22,8 +22,16 @@ final class SurfaceHostView<Content: View>: UIView, UIGestureRecognizerDelegate,
     /// The paste action reached the surface, with the point it was asked at (the long press
     /// that opened the menu) or nil; true when the app pasted.
     var onPaste: (@MainActor (CGPoint?) -> Bool)?
-    /// A press on empty space was held; true when the long-press menu opens (SPEC, Paste).
-    var onMenuPress: (@MainActor (CGPoint) -> Bool)?
+    /// A press was held: the menu it opens on release, if any (SPEC, Paste and Copy).
+    var onMenuPress: (@MainActor (CGPoint) -> NoteHeldMenu?)?
+    /// Copy, cut and duplicate (SPEC, Copy).
+    var copyActions = NoteHostCopyActions()
+    /// What the held press opens, and the menu that is open.
+    private var heldMenu: NoteHeldMenu?
+    private(set) var openMenu: NoteHeldMenu?
+    /// How far a finger held on a content may move and still open its menu, in points: the
+    /// long press's own allowance (a farther move is a drag).
+    static var menuSlop: CGFloat { 10 }
     private let presses = PressObserver()
     /// The fingers' long press that opens the menu with Paste (SPEC, Paste, P-4).
     let menuPress = UILongPressGestureRecognizer()
@@ -106,37 +114,65 @@ final class SurfaceHostView<Content: View>: UIView, UIGestureRecognizerDelegate,
     func handleMenuPress(state: UIGestureRecognizer.State, at point: CGPoint) {
         switch state {
         case .began:
-            heldMenuPoint = onMenuPress?(point) == true ? point : nil
+            heldMenu = onMenuPress?(point)
+            heldMenuPoint = heldMenu == nil ? nil : point
+        case .changed:
+            // A finger held on a content that moves on drags it: no menu (SPEC, Copy).
+            if heldMenu == .selection, let start = heldMenuPoint, hypot(point.x - start.x, point.y - start.y) > Self.menuSlop {
+                heldMenuPoint = nil
+            }
         case .ended:
-            guard let point = heldMenuPoint else { return }
+            guard let start = heldMenuPoint, let menu = heldMenu else { return }
             heldMenuPoint = nil
-            menuPoint = point
+            heldMenu = nil
+            if menu == .selection {
+                guard hypot(point.x - start.x, point.y - start.y) <= Self.menuSlop, copyActions.canCopy() else { return }
+            } else {
+                menuPoint = start
+            }
+            openMenu = menu
             if !isFirstResponder { becomeFirstResponder() }
-            editMenu.presentEditMenu(with: UIEditMenuConfiguration(identifier: nil, sourcePoint: point))
+            editMenu.presentEditMenu(with: UIEditMenuConfiguration(identifier: nil, sourcePoint: start))
         case .cancelled, .failed:
             heldMenuPoint = nil
+            heldMenu = nil
         default:
             break
         }
     }
 
-    /// The menu keeps the system's Paste only: it is the surface's one action (SPEC, Paste).
+    /// On empty space the menu keeps the system's Paste only (SPEC, Paste); on a content its
+    /// Cut, Copy and Duplicate (SPEC, Copy).
     func editMenuInteraction(_ interaction: UIEditMenuInteraction, menuFor configuration: UIEditMenuConfiguration, suggestedActions: [UIMenuElement]) -> UIMenu? {
-        UIMenu(children: Self.pasteOnly(suggestedActions))
+        let kept: Set<Selector> = openMenu == .selection ? Self.selectionActions : [#selector(UIResponderStandardEditActions.paste(_:))]
+        return UIMenu(children: Self.commands(suggestedActions, keeping: kept))
+    }
+
+    /// The system's commands for a content's menu.
+    static var selectionActions: Set<Selector> {
+        [
+            #selector(UIResponderStandardEditActions.cut(_:)),
+            #selector(UIResponderStandardEditActions.copy(_:)),
+            #selector(UIResponderStandardEditActions.duplicate(_:)),
+        ]
     }
 
     /// A dismissed menu forgets its point: a later paste has no place (P-3).
     func editMenuInteraction(_ interaction: UIEditMenuInteraction, willDismissMenuFor configuration: UIEditMenuConfiguration, animator: any UIEditMenuInteractionAnimating) {
-        animator.addCompletion { [weak self] in self?.menuPoint = nil }
+        animator.addCompletion { [weak self] in
+            self?.menuPoint = nil
+            self?.openMenu = nil
+        }
     }
 
-    /// The system's Paste command among `elements`, found inside their menus.
-    static func pasteOnly(_ elements: [UIMenuElement]) -> [UIMenuElement] {
+    /// The system's commands among `elements` whose actions are `kept`, found inside their
+    /// menus.
+    static func commands(_ elements: [UIMenuElement], keeping kept: Set<Selector>) -> [UIMenuElement] {
         elements.flatMap { element -> [UIMenuElement] in
             if let command = element as? UICommand {
-                return command.action == #selector(UIResponderStandardEditActions.paste(_:)) ? [command] : []
+                return kept.contains(command.action) ? [command] : []
             }
-            if let menu = element as? UIMenu { return pasteOnly(menu.children) }
+            if let menu = element as? UIMenu { return commands(menu.children, keeping: kept) }
             return []
         }
     }
@@ -176,7 +212,9 @@ final class SurfaceHostView<Content: View>: UIView, UIGestureRecognizerDelegate,
         // Built per query (on key events only); a generic class has no stored statics.
         let escape = Self.keyCommand(UIKeyCommand.inputEscape, #selector(escapeKey))
         guard !isEditing else { return [escape] }
-        return [Self.keyCommand("\u{8}", #selector(deleteKey)), Self.keyCommand("\u{7F}", #selector(deleteKey)), escape]
+        // Command-D duplicates (SPEC, Copy); Command-C, X and V are the system's own.
+        let duplicate = UIKeyCommand(input: "d", modifierFlags: .command, action: #selector(UIResponderStandardEditActions.duplicate(_:)))
+        return [Self.keyCommand("\u{8}", #selector(deleteKey)), Self.keyCommand("\u{7F}", #selector(deleteKey)), escape, duplicate]
     }
 
     private static func keyCommand(_ input: String, _ action: Selector) -> UIKeyCommand {
@@ -189,7 +227,27 @@ final class SurfaceHostView<Content: View>: UIView, UIGestureRecognizerDelegate,
     /// paste; otherwise it goes on up the responder chain (SPEC, Paste).
     override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
         if action == #selector(UIResponderStandardEditActions.paste(_:)) { return canPaste?() ?? false }
-        return super.canPerformAction(action, withSender: sender)
+        // Copy, cut and duplicate only while the surface itself has the keys: a text input
+        // inside an edited content that cannot copy (nothing selected) must not pass the
+        // action on to the note (SPEC, Copy, C-1).
+        switch action {
+        case #selector(UIResponderStandardEditActions.copy(_:)): return isFirstResponder && copyActions.canCopy()
+        case #selector(UIResponderStandardEditActions.cut(_:)): return isFirstResponder && copyActions.canCut()
+        case #selector(UIResponderStandardEditActions.duplicate(_:)): return isFirstResponder && copyActions.canDuplicate()
+        default: return super.canPerformAction(action, withSender: sender)
+        }
+    }
+
+    override func copy(_ sender: Any?) {
+        _ = copyActions.copy()
+    }
+
+    override func cut(_ sender: Any?) {
+        _ = copyActions.cut()
+    }
+
+    override func duplicate(_ sender: Any?) {
+        _ = copyActions.duplicate()
     }
 
     /// A paste from the long-press menu lands at its press; any other has no place (P-3).
