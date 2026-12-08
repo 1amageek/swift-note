@@ -2392,6 +2392,9 @@ side by side like the row buttons.
   it was selected (2026-12-08, the person: "なぜかテーブルがボケている … 選択してアフォーダンスを
   表示した瞬間に滲みます。選択していなければ鮮明です"; measured with the text's sharpness against the
   table at rest: 0.34 at zoom 1.3, 0.77 at 0.8).
+  The controls' text (the bars' names, Merge / Unmerge) is laid out at its type size on the
+  screen and shown at 1 / zoom for the same reason: laid out at 12 / zoom points, it was drawn
+  small and enlarged, blurred at high zooms (seen at 3.5).
 
 Supersedes: TT-7's "the corner … no longer ends editing on a click" (a click now selects the
 table); Stage 3i UI-6's sizes of the bars and buttons.
@@ -2405,7 +2408,9 @@ table); Stage 3i UI-6's sizes of the bars and buttons.
 | TP-6 the column buttons on the column bar's line, the row buttons in the row bar's column | `standardStructure`, `controlsAtScreenSize` (their clicks land only there); window captures at zoom 1 and 0.6 |
 | TP-7 glass on the corner and the buttons, gray cells for the bars | window captures (`screencapture -l`; `cacheDisplay` draws no glass) |
 | TP-8 the edited table's text is as sharp as the table at rest | Auteur's table card captured edited and at rest, mean squared Laplacian of the body text, edited ÷ at rest: zoom 1.3 0.34 → 0.99, zoom 0.8 0.77 → 1.01, zoom 1.0 (whole and fractional offsets) 1.01 / 1.06 before and after |
-| Earlier contracts | all 363 NoteCore tests pass (macOS) |
+| TP-8 the controls' text | captures at zoom 3.5, 1 and 0.5: the names sharp and the bars 28 points on the screen at each (at 3.5 the names were blurred before) |
+| TP-8 a large table | a 1200 × 2400-point table edited at zoom 3.5 (the most Auteur allows) draws its grid and text, at its top and its middle |
+| Earlier contracts | all 363 NoteCore tests pass (macOS); the table UI suites again after the controls' text change; iOS build |
 
 Not verified: TP-8 by an automated test (the measure needs a window capture); iOS taps on the
 corner and the buttons.

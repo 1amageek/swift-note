@@ -105,12 +105,15 @@ public struct NoteStandardTableEditing: View {
         let font: CGFloat
         /// The bars' cell borders: half a point on the screen.
         let hairline: CGFloat
+        /// The note's zoom, which enlarges everything in the table's space.
+        let zoom: CGFloat
 
         /// Sizes on the screen: every control, the space from the table, the names' type.
         static let screen = (control: CGFloat(28), gap: CGFloat(6), font: CGFloat(12))
 
         init(zoom: CGFloat) {
-            let scale = 1 / max(zoom, 0.01)
+            self.zoom = max(zoom, 0.01)
+            let scale = 1 / self.zoom
             control = Self.screen.control * scale
             gap = Self.screen.gap * scale
             font = Self.screen.font * scale
@@ -172,18 +175,31 @@ public struct NoteStandardTableEditing: View {
         }
     }
 
+    /// Laid out at its size on the screen and shown at 1 / zoom from its top-leading corner (TP-8).
     private static func textButton(_ title: String, color: Color, metrics: Metrics, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Text(title)
-                .padding(.horizontal, metrics.font)
-                .frame(height: metrics.control)
+                .padding(.horizontal, Metrics.screen.font)
+                .frame(height: Metrics.screen.control)
                 .contentShape(Capsule())
         }
         .buttonStyle(.plain)
-        .font(.system(size: metrics.font, weight: .semibold))
+        .font(.system(size: Metrics.screen.font, weight: .semibold))
         .foregroundStyle(color)
         .glassEffect(.regular.interactive(), in: Capsule())
         .fixedSize()
+        .scaleEffect(1 / metrics.zoom, anchor: .topLeading)
+        .frame(width: 0, height: 0, alignment: .topLeading)
+    }
+
+    /// Text in a control (TP-8): laid out at its type size on the screen and shown at 1 / zoom, so
+    /// the note's zoom shows it pixel for pixel; text laid out at the zoomed-down size is drawn
+    /// small and then enlarged, blurred.
+    private static func screenText(_ title: String, metrics: Metrics) -> some View {
+        Text(title)
+            .font(.system(size: Metrics.screen.font))
+            .fixedSize()
+            .scaleEffect(1 / metrics.zoom)
     }
 
     /// A drag across cells: focuses the cell where it starts and extends the selection to
@@ -201,11 +217,10 @@ public struct NoteStandardTableEditing: View {
 
     /// A name in a bar: a gray cell, darker while its column or row is selected (TP-7).
     private static func header(_ title: String, isSelected: Bool, metrics: Metrics) -> some View {
-        Text(title)
-            .font(.system(size: metrics.font))
-            .foregroundStyle(.secondary)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(isSelected ? Color.secondary.opacity(0.25) : Color.secondary.opacity(0.08))
+        // The name is an overlay, so its screen-sized layout never sizes the cell.
+        Rectangle()
+            .fill(isSelected ? Color.secondary.opacity(0.25) : Color.secondary.opacity(0.08))
+            .overlay { screenText(title, metrics: metrics).foregroundStyle(.secondary) }
             .overlay { Rectangle().strokeBorder(Color.secondary.opacity(0.35), lineWidth: metrics.hairline) }
             .contentShape(Rectangle())
     }
