@@ -2385,5 +2385,27 @@ side by side like the row buttons.
   the column buttons one above the other and the row buttons side by side: "逆だろ"; chose to
   swap the directions and keep the places).
 
+- TP-8 An edited table draws its grid and text at the screen's resolution at any zoom: the
+  table's drawing is made at its size on the screen (its size × `noteViewportZoom`) and placed
+  at 1 / zoom, so the note's zoom shows it pixel for pixel. Before, it was drawn at its own size
+  and the live view's zoom stretched or shrank that picture, so a table went blurred the moment
+  it was selected (2026-12-08, the person: "なぜかテーブルがボケている … 選択してアフォーダンスを
+  表示した瞬間に滲みます。選択していなければ鮮明です"; measured with the text's sharpness against the
+  table at rest: 0.34 at zoom 1.3, 0.77 at 0.8).
+
 Supersedes: TT-7's "the corner … no longer ends editing on a click" (a click now selects the
 table); Stage 3i UI-6's sizes of the bars and buttons.
+
+## Stage 3p verification (2026-12-08)
+
+| Contract | Evidence |
+|---|---|
+| TP-2, TP-3, TP-5 a click on the corner selects the whole table, keeps the active cell and editing; a drag on it moves the table | `NoteTableUIIntegrationTests.standardStructure` (real events, macOS) |
+| TP-1, TP-4 at zoom 0.5 the column +, the row − and the corner are hit at their 28-point screen places | `NoteTableUIIntegrationTests.controlsAtScreenSize` |
+| TP-6 the column buttons on the column bar's line, the row buttons in the row bar's column | `standardStructure`, `controlsAtScreenSize` (their clicks land only there); window captures at zoom 1 and 0.6 |
+| TP-7 glass on the corner and the buttons, gray cells for the bars | window captures (`screencapture -l`; `cacheDisplay` draws no glass) |
+| TP-8 the edited table's text is as sharp as the table at rest | Auteur's table card captured edited and at rest, mean squared Laplacian of the body text, edited ÷ at rest: zoom 1.3 0.34 → 0.99, zoom 0.8 0.77 → 1.01, zoom 1.0 (whole and fractional offsets) 1.01 / 1.06 before and after |
+| Earlier contracts | all 363 NoteCore tests pass (macOS) |
+
+Not verified: TP-8 by an automated test (the measure needs a window capture); iOS taps on the
+corner and the buttons.

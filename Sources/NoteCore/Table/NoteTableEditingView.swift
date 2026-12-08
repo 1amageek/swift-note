@@ -26,6 +26,7 @@ struct NoteTableEditingView: View {
     @Environment(\.notePressCount) private var pressCount
     @Environment(\.noteReturnKeys) private var returnKeys
     @Environment(\.noteEndEditing) private var endEditing
+    @Environment(\.noteViewportZoom) private var zoom
     @State private var localFocus: NoteTableCell?
     /// What the person selected, and the focus it was selected with: a cell, row or column
     /// selection holds only while the focus stays there, so a focus the app moves through its
@@ -124,6 +125,19 @@ struct NoteTableEditingView: View {
         let scheme = colorScheme
         let endEditing = endEditing
         let pressCount = pressCount
+        // TP-8: drawn at its size on the screen and placed at 1 / zoom, so the note's zoom
+        // shows the drawing pixel for pixel instead of stretching one made at the table's size.
+        let scale = max(zoom, 0.01)
+        let size = layout.size
+        let table = AnyView(
+            Canvas { context, _ in
+                context.scaleBy(x: scale, y: scale)
+                layout.draw(in: &context, scheme: scheme, skipping: editsText ? cell : nil, showsHeld: true)
+            }
+            .frame(width: size.width * scale, height: size.height * scale)
+            .scaleEffect(1 / scale, anchor: .topLeading)
+            .frame(width: size.width, height: size.height, alignment: .topLeading)
+        )
         // Built twice: the editor's commands need the context they are part of.
         func make(editor: AnyView) -> NoteTableEditingContext {
             NoteTableEditingContext(
@@ -132,7 +146,7 @@ struct NoteTableEditingView: View {
                 selection: selection,
                 selectionKind: kind,
                 isEditingText: editsText,
-                table: AnyView(Canvas { context, _ in layout.draw(in: &context, scheme: scheme, skipping: editsText ? cell : nil, showsHeld: true) }),
+                table: table,
                 editor: editor,
                 pressCount: { pressCount?() ?? 1 },
                 // TS-8: a click on a holding cell keeps the focus where it is.
