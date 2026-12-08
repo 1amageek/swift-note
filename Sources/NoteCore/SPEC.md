@@ -449,6 +449,11 @@ NoteCore does not read the pasteboard and creates no content.
 - P-1: `perform` is called only while idle, not editing and not read-only, and only after
   `canPaste` answered true for that action.
 - P-2: NoteCore emits no edit and writes no selection for a paste.
+- On macOS the paste action is taken by the plain responder after the hosting view in the
+  chain (`SurfaceResponder`, which also ends editing on an unhandled Escape), not by the
+  hosting view: NSHostingView validates the menu items it is the target of and disabled Edit ›
+  Paste, so Command-V did nothing in an app (found 2026-12-08, the first version answered on
+  the hosting view; its test called the action directly and missed the menu).
 - P-3: `perform` is given the world point the person asked to paste at: the point of the
   long press that opened the menu (below), nil for a paste with no place (Command-V, Edit ›
   Paste). The app decides where a paste with no place goes.
@@ -473,7 +478,7 @@ system's paste action as with Command-V.
 
 | Contract | Evidence |
 |---|---|
-| A paste after a click calls `perform` once and emits no edit; with `canPaste` false the surface answers no paste, so Edit › Paste finds no target (macOS, the responder chain of a real window) | `NoteInteractionIntegrationTests.pasteAction` |
+| A paste after a click calls `perform` once and emits no edit; Edit › Paste targeting the surface is enabled and Command-V, its key equivalent, pastes once; with `canPaste` false the surface answers no paste, so Edit › Paste finds no target (macOS, the responder chain of a real window and a real menu) | `NoteInteractionIntegrationTests.pasteAction` (red before the fix below) |
 | While a text is edited the text view is the paste target and `perform` is not called | `NoteTextIntegrationTests.pasteWhileEditing` |
 | iOS answers `canPerformAction(paste:)` and calls `perform` by the same rule | `NoteIOSInputTests.pasteAction` (simulator, real `Note` in a window; the action is called directly, as UIKit offers no key synthesis) |
 | A held press on empty space cancels the rectangle without a selection and marks its release no tap; on content, read-only, with the input claimed or nothing to paste it does nothing; P-3 points | `PasteMenuPressTests` (the surface state with its machine; platform-free) |

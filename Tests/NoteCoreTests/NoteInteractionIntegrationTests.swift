@@ -227,8 +227,21 @@ extension WindowHostedTests {
         WindowHostedTests.waitUntil(in: window) { Self.target(of: paste, in: window) != nil }
         let surface = Self.target(of: paste, in: window)
         #expect(surface != nil, "the surface answers the paste action")
-        surface?.tryToPerform(paste, with: nil)
-        #expect(board.pastes == 1)
+        // As the menu does: Edit › Paste is validated on its target, and Command-V is the
+        // item's key equivalent (an NSHostingView target disables it).
+        let menu = NSMenu()
+        let item = NSMenuItem(title: "Paste", action: paste, keyEquivalent: "v")
+        item.target = surface
+        menu.addItem(item)
+        menu.update()
+        #expect(item.isEnabled, "Edit › Paste is enabled")
+        let commandV = NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: .command, timestamp: ProcessInfo.processInfo.systemUptime,
+            windowNumber: window.windowNumber, context: nil, characters: "v", charactersIgnoringModifiers: "v",
+            isARepeat: false, keyCode: 9
+        )
+        #expect(commandV.map { menu.performKeyEquivalent(with: $0) } == true)
+        #expect(board.pastes == 1, "Command-V pasted once")
         #expect(board.edits.isEmpty && board.selection.isEmpty, "the note itself emits no edit (P-2)")
 
         board.canPaste = false

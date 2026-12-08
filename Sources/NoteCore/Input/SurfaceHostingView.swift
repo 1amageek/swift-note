@@ -25,17 +25,6 @@ final class SurfaceHostingView<Content: View>: NSHostingView<Content> {
 
     override var acceptsFirstResponder: Bool { true }
 
-    /// The paste action (Command-V, Edit › Paste) answers only while the note can paste, so
-    /// otherwise it goes on up the responder chain and Edit › Paste is disabled (SPEC, Paste).
-    override func responds(to aSelector: Selector!) -> Bool {
-        if aSelector == #selector(paste(_:)) { return canPaste?() ?? false }
-        return super.responds(to: aSelector)
-    }
-
-    @objc func paste(_ sender: Any?) {
-        _ = onPaste?(nil)
-    }
-
     /// A click on the surface (not on the live editor, which is a subview and receives
     /// its own clicks) gives the surface keyboard focus, so Delete reaches it.
     override func mouseDown(with event: NSEvent) {
@@ -55,35 +44,41 @@ final class SurfaceHostingView<Content: View>: NSHostingView<Content> {
             return
         }
         // Escape goes to SwiftUI first, so a handler inside the edited content wins; an
-        // Escape nothing handles reaches `escapeCatcher`, the next responder.
+        // Escape nothing handles reaches `surfaceResponder`, the next responder.
         super.keyDown(with: event)
     }
 
     /// Sits between this view and its superview in the responder chain: an Escape that
-    /// neither SwiftUI nor a native view inside handled ends editing there.
-    private lazy var escapeCatcher = EscapeCatcher { [weak self] in self?.onEscape?() ?? false }
+    /// neither SwiftUI nor a native view inside handled ends editing there, and the paste
+    /// action is taken there (SPEC, Paste). Not this view: NSHostingView validates the menu
+    /// items it is the target of and disables Edit › Paste, and so Command-V.
+    private lazy var surfaceResponder = SurfaceResponder(
+        onEscape: { [weak self] in self?.onEscape?() ?? false },
+        canPaste: { [weak self] in self?.canPaste?() ?? false },
+        onPaste: { [weak self] in _ = self?.onPaste?(nil) }
+    )
 
     override func viewDidMoveToSuperview() {
         super.viewDidMoveToSuperview()
-        interposeEscapeCatcher()
+        interposeSurfaceResponder()
     }
 
     override var nextResponder: NSResponder? {
         get { super.nextResponder }
         set {
             // AppKit sets the superview as the next responder; keep the catcher in front.
-            if newValue === escapeCatcher { super.nextResponder = newValue } else {
-                escapeCatcher.nextResponder = newValue
-                super.nextResponder = escapeCatcher
+            if newValue === surfaceResponder { super.nextResponder = newValue } else {
+                surfaceResponder.nextResponder = newValue
+                super.nextResponder = surfaceResponder
             }
         }
     }
 
-    private func interposeEscapeCatcher() {
+    private func interposeSurfaceResponder() {
         let next = super.nextResponder
-        guard next !== escapeCatcher else { return }
-        escapeCatcher.nextResponder = next
-        super.nextResponder = escapeCatcher
+        guard next !== surfaceResponder else { return }
+        surfaceResponder.nextResponder = next
+        super.nextResponder = surfaceResponder
     }
 
     private var isEditing = false
@@ -149,17 +144,33 @@ final class SurfaceOverlayView: NSView {
 }
 
 /// Ends editing on an Escape that reached it unhandled; forwards everything else.
-final class EscapeCatcher: NSResponder {
+final class SurfaceResponder: NSResponder {
     private let onEscape: @MainActor () -> Bool
+    private let canPaste: @MainActor () -> Bool
+    private let onPaste: @MainActor () -> Void
 
-    init(onEscape: @escaping @MainActor () -> Bool) {
+    init(onEscape: @escaping @MainActor () -> Bool, canPaste: @escaping @MainActor () -> Bool, onPaste: @escaping @MainActor () -> Void) {
         self.onEscape = onEscape
+        self.canPaste = canPaste
+        self.onPaste = onPaste
         super.init()
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) {
-        fatalError("EscapeCatcher is created in code only")
+        fatalError("SurfaceResponder is created in code only")
+    }
+
+    /// The paste action (Command-V, Edit › Paste) answers only while the note can paste, so
+    /// otherwise it goes on up the responder chain and Edit › Paste is disabled (SPEC, Paste).
+    /// A plain responder: the menu validates nothing on it, so the item is enabled.
+    override func responds(to aSelector: Selector!) -> Bool {
+        if aSelector == #selector(paste(_:)) { return canPaste() }
+        return super.responds(to: aSelector)
+    }
+
+    @objc func paste(_ sender: Any?) {
+        onPaste()
     }
 
     override func keyDown(with event: NSEvent) {
