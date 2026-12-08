@@ -2198,6 +2198,12 @@ goes where is the app's; the note tells it what a release would do and draws the
   same as the `.move` edit of a release at that moment (a pointer's unmoved release reports no
   edit). Nil when nothing is moved or the controller is not attached. Observable on every
   change, as `NoteConnectionController.draft` (CN-3).
+- MD-3 (2026-12-08) The draft of the pointer's move gives the pointer's world point
+  (`pointer`): where the person means to put what they drag, which an app that lays contents
+  out reads rather than the dragged frames (their center may be far from the pointer when a
+  large content is grabbed at its edge). It is the press point plus the pointer's way, not
+  snapped (SN-1 snaps the frames only). Nil for the app's move (AM-1): the app knows its own
+  point.
 - MD-2 (changes M-4, 2026-12-08) While the user drags, contents that do not move with the drag
   go to frames the app changes with its value (M-1, M-2), below the dragged contents; the
   dragged contents and their descendants follow the pointer and are never moved by a motion.
@@ -2210,6 +2216,7 @@ goes where is the app's; the note tells it what a release would do and draws the
 | Contract | Evidence |
 |---|---|
 | MD-1 | `NoteMoveDraftTests` (window events, macOS) |
+| MD-3 | `NoteMoveControllerTests.draft` (window events, macOS), `appDraft` (nil); a snapped drag's pointer is not tested |
 | MD-2 | `NoteFrameMotionTests.duringDrag` (pixels, window events, macOS) |
 
 

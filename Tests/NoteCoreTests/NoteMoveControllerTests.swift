@@ -135,7 +135,7 @@ extension WindowHostedTests {
             #expect(board.selection == ["a"] && !board.moves.end())
         }
 
-        @Test("While the pointer drags, the draft is what a release would report now, its drop into a container too; the release reports it; then there is none (MD-1)", .timeLimit(.minutes(1)))
+        @Test("While the pointer drags, the draft is what a release would report now, its drop into a container too; the release reports it; then there is none; it gives the pointer (MD-1, MD-3)", .timeLimit(.minutes(1)))
         func draft() throws {
             let box = CGRect(x: 200, y: 100, width: 180, height: 180)
             let start = CGRect(x: 20, y: 20, width: 40, height: 40)
@@ -149,11 +149,13 @@ extension WindowHostedTests {
             let outside = try #require(board.moves.draft)
             #expect(outside.changes == [NoteFrameChange(id: "a", before: start, after: start.offsetBy(dx: 60, dy: 0))])
             #expect(outside.parents.isEmpty && !outside.isDrivenByApp)
+            #expect(outside.pointer == CGPoint(x: 100, y: 40), "the pointer's world point (MD-3)")
 
             Base.mouse(.leftMouseDragged, CGPoint(x: 280, y: 180), in: window)
             let over = try #require(board.moves.draft)
             #expect(over.changes == [NoteFrameChange(id: "a", before: start, after: start.offsetBy(dx: 240, dy: 140))])
             #expect(over.parents == [NoteParentChange(id: "a", before: nil, after: "box")])
+            #expect(over.pointer == CGPoint(x: 280, y: 180))
             #expect(board.edits.isEmpty)
 
             Base.mouse(.leftMouseUp, CGPoint(x: 280, y: 180), in: window)
@@ -170,6 +172,7 @@ extension WindowHostedTests {
             defer { window.close() }
             #expect(board.moves.begin(["a"], at: .zero) && board.moves.move(to: CGPoint(x: 5, y: 7)))
             let draft = try #require(board.moves.draft)
+            #expect(draft.pointer == nil, "the app knows its own point (MD-3)")
             #expect(draft.isDrivenByApp && draft.changes == [NoteFrameChange(id: "a", before: start, after: start.offsetBy(dx: 5, dy: 7))])
             #expect(board.moves.cancel() && board.moves.draft == nil)
         }

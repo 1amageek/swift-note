@@ -12,4 +12,18 @@ public struct NoteMoveDraft<ID: Hashable & Sendable>: Sendable, Hashable {
     public let parents: [NoteParentChange<ID>]
     /// Whether the app moves them (AM-1) rather than the pointer.
     public let isDrivenByApp: Bool
+    /// The pointer's world point (MD-3): the press point plus its way, not snapped. Nil for
+    /// the app's move.
+    public let pointer: CGPoint?
+
+    public init(
+        changes: [NoteFrameChange<ID>], routes: [NoteRouteChange<ID>], parents: [NoteParentChange<ID>],
+        isDrivenByApp: Bool, pointer: CGPoint? = nil
+    ) {
+        self.changes = changes
+        self.routes = routes
+        self.parents = parents
+        self.isDrivenByApp = isDrivenByApp
+        self.pointer = pointer
+    }
 }

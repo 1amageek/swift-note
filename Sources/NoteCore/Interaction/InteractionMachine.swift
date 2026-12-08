@@ -17,6 +17,8 @@ struct InteractionMachine<ID: Hashable & Sendable> {
         let start: [(id: ID, frame: CGRect)]
         let origin: CGPoint
         var translation: CGSize
+        /// The pointer now, not snapped (MD-3); nil until it moves (the press point then).
+        var pointer: CGPoint? = nil
         /// Connectors whose two ends both move, with their ends and their joints at the
         /// press (J-5).
         var routes: [Route] = []
@@ -29,10 +31,11 @@ struct InteractionMachine<ID: Hashable & Sendable> {
         mutating func move(to point: CGPoint) {
             let raw = CGSize(width: point.x - origin.x, height: point.y - origin.y)
             translation = snap?.snapped(raw) ?? raw
+            pointer = point
         }
 
         static func == (lhs: Drag, rhs: Drag) -> Bool {
-            lhs.origin == rhs.origin && lhs.translation == rhs.translation
+            lhs.origin == rhs.origin && lhs.translation == rhs.translation && lhs.pointer == rhs.pointer
                 && lhs.start.map(\.id) == rhs.start.map(\.id)
                 && lhs.start.map(\.frame) == rhs.start.map(\.frame)
                 && lhs.routes == rhs.routes && lhs.hierarchy == rhs.hierarchy && lhs.snap == rhs.snap && lhs.owner == rhs.owner
@@ -459,7 +462,7 @@ struct InteractionMachine<ID: Hashable & Sendable> {
             if kept.isEmpty { return cancel() }
             // Routes follow only while both of their ends are still dragged (J-5).
             let routes = drag.routes.filter { !$0.ends.contains(editing) }
-            mode = .drag(Drag(start: kept, origin: drag.origin, translation: drag.translation, routes: routes, owner: drag.owner))
+            mode = .drag(Drag(start: kept, origin: drag.origin, translation: drag.translation, pointer: drag.pointer, routes: routes, owner: drag.owner))
             return []
         case .resize(let resize):
             return resize.id == editing ? cancel() : []
@@ -558,7 +561,8 @@ struct InteractionMachine<ID: Hashable & Sendable> {
                 }
             }
         }
-        return NoteMoveDraft(changes: changes, routes: routes, parents: parents, isDrivenByApp: drag.owner == .app)
+        let pointer = drag.owner == .pointer ? (drag.pointer ?? drag.origin) : nil
+        return NoteMoveDraft(changes: changes, routes: routes, parents: parents, isDrivenByApp: drag.owner == .app, pointer: pointer)
     }
 
     /// Pointer released: commits the interaction.
@@ -637,7 +641,7 @@ struct InteractionMachine<ID: Hashable & Sendable> {
                 route.ends.allSatisfy(keptIDs.contains) && joints(route.id) == route.joints
             }
             if kept.count != drag.start.count || routes.count != drag.routes.count {
-                mode = .drag(Drag(start: kept, origin: drag.origin, translation: drag.translation, routes: routes, owner: drag.owner))
+                mode = .drag(Drag(start: kept, origin: drag.origin, translation: drag.translation, pointer: drag.pointer, routes: routes, owner: drag.owner))
             }
             return []
         case .resize(let resize):
