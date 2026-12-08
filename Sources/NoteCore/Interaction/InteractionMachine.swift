@@ -513,6 +513,19 @@ struct InteractionMachine<ID: Hashable & Sendable> {
     private static func finish(_ drag: Drag, dropTarget: ((ID, CGRect) -> DropTarget)?) -> [Effect] {
         let kind = NoteInteractionEvent<ID>.Kind.drag(Set(drag.start.map(\.id)))
         guard drag.translation != .zero || drag.owner == .app else { return [.event(.ended(kind, committed: true))] }
+        let draft = draft(of: drag, dropTarget: dropTarget)
+        return [.edit(.move(draft.changes, routes: draft.routes, parents: draft.parents)), .event(.ended(kind, committed: true))]
+    }
+
+    /// MD-1: what a release of the move would report now; nil when nothing is moved.
+    func moveDraft(dropTarget: ((ID, CGRect) -> DropTarget)?) -> NoteMoveDraft<ID>? {
+        guard case .drag(let drag) = mode else { return nil }
+        return Self.draft(of: drag, dropTarget: dropTarget)
+    }
+
+    /// The changes a release of `drag` makes: frames, routes, and the containers and slots the
+    /// roots land in.
+    private static func draft(of drag: Drag, dropTarget: ((ID, CGRect) -> DropTarget)?) -> NoteMoveDraft<ID> {
         let changes = drag.start.map { entry in
             NoteFrameChange(
                 id: entry.id,
@@ -535,7 +548,7 @@ struct InteractionMachine<ID: Hashable & Sendable> {
                 }
             }
         }
-        return [.edit(.move(changes, routes: routes, parents: parents)), .event(.ended(kind, committed: true))]
+        return NoteMoveDraft(changes: changes, routes: routes, parents: parents, isDrivenByApp: drag.owner == .app)
     }
 
     /// Pointer released: commits the interaction.

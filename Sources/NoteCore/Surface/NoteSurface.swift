@@ -109,9 +109,17 @@ struct NoteSurface<ID: Hashable & Sendable>: View {
             admissions: configuration.admissionsPerPass
         )
 
-        // M-1, M-4: contents on their way to the app's frames.
-        let motion: [ID: CGRect] = reduceMotion || machine.mode != .idle ? [:] : state.motionFrames { id in
-            positionByID[id].map { frames[$0] }
+        // M-1, M-4: contents on their way to the app's frames; while the user drags, those
+        // that do not move with the drag (Stage 3n MD-2).
+        let dragged: Set<ID>? = switch machine.mode {
+        case .idle: []
+        case .drag(let drag): Set(drag.start.map(\.id))
+        case .rectangle, .connect, .joint, .resize: nil
+        }
+        var motion: [ID: CGRect] = [:]
+        if !reduceMotion, let dragged {
+            motion = state.motionFrames { id in positionByID[id].map { frames[$0] } }
+            for id in dragged { motion[id] = nil }
         }
         // Live contents (L-2): who draws each registered one this pass.
         let overrides = machine.overrides.merging(motion) { operation, _ in operation }
@@ -122,7 +130,10 @@ struct NoteSurface<ID: Hashable & Sendable>: View {
         // edited content and contents the overlay shows are drawn by their live views only.
         let operation = motion.isEmpty
             ? Self.interactionLayout(machine.mode, index: index)
-            : Self.motionLayout(motion, index: index, near: enterRect)
+            : Self.combined(
+                motion: Self.interactionLayout(Self.motionLayout(motion, index: index, near: enterRect), excluding: dragged ?? []),
+                operation: Self.interactionLayout(machine.mode, index: index)
+            )
         var interaction = Self.interactionLayout(operation, excluding: live.overlayOwned)
         if let layout = interaction, index.hasRotation {
             // The layer holds the rotated contents (Stage 3b RT-2).
@@ -594,6 +605,18 @@ struct NoteSurface<ID: Hashable & Sendable>: View {
             let bounds = entries.reduce(CGRect.null) { $0.union($1.frame) }
             return InteractionLayout(entries: entries, bounds: bounds, translation: .zero)
         }
+    }
+
+    /// MD-2: the contents on their way and, above them, the dragged ones at the pointer, in one
+    /// layer whose frames are where each is drawn.
+    private static func combined(motion: InteractionLayout?, operation: InteractionLayout?) -> InteractionLayout? {
+        guard let operation else { return motion }
+        guard let motion else { return operation }
+        let moved = operation.entries.map { entry in
+            (id: entry.id, frame: entry.frame.offsetBy(dx: operation.translation.width, dy: operation.translation.height))
+        }
+        let entries = motion.entries + moved
+        return InteractionLayout(entries: entries, bounds: entries.reduce(CGRect.null) { $0.union($1.frame) }, translation: .zero)
     }
 
     /// The contents on their way with their descendants above them (M-3), as while a content

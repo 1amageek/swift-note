@@ -13,20 +13,36 @@ import Observation
 ///     .noteMoveController(moves)
 /// ```
 @MainActor
+@Observable
 public final class NoteMoveController<ID: Hashable & Sendable> {
-    private weak var state: SurfaceState<ID>?
-    private var index: ContentIndex<ID>?
-    private var connectors: ConnectorIndex<ID>?
-    private var dropping: DropTargeting<ID>?
-    private var grid: CGFloat?
+    @ObservationIgnored private weak var state: SurfaceState<ID>?
+    @ObservationIgnored private var index: ContentIndex<ID>?
+    @ObservationIgnored private var connectors: ConnectorIndex<ID>?
+    @ObservationIgnored private var dropping: DropTargeting<ID>?
+    @ObservationIgnored private var grid: CGFloat?
+    /// Changes when the controller is attached to another note's state, so a view that read
+    /// `draft` before (and so observed no state) reads it again.
+    private var attachment = 0
 
     public init() {}
+
+    /// Stage 3n MD-1: while contents are moved, by the pointer or the app, what a release would
+    /// report now: the same changes as the `.move` edit of that release. Nil when nothing is
+    /// moved or while the controller is not attached. Observable on every change.
+    public var draft: NoteMoveDraft<ID>? {
+        _ = attachment
+        guard let state, let dropping else { return nil }
+        return state.machine.moveDraft(dropTarget: dropping.target(moving: Set(state.machine.overrides.keys)))
+    }
 
     /// Whether the app moves contents now.
     public var isMoving: Bool { state?.machine.isAppMove ?? false }
 
     func attach(state: SurfaceState<ID>, index: ContentIndex<ID>, connectors: ConnectorIndex<ID>, dropping: DropTargeting<ID>, grid: CGFloat?) {
-        self.state = state
+        if self.state !== state {
+            self.state = state
+            attachment &+= 1
+        }
         self.index = index
         self.connectors = connectors
         self.dropping = dropping

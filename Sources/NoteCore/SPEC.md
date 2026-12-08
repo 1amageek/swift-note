@@ -2138,7 +2138,8 @@ frames instead of appearing there.
   drawn with its descendants above it, as while it is resized. Connectors, selection,
   accessories and live views follow what is drawn.
 - M-4 While the user operates, and with reduced motion, everything is drawn at the app's
-  frames. A press during a motion acts on the app's frames.
+  frames. A press during a motion acts on the app's frames. (Changed by Stage 3n MD-2: while
+  the user drags, the contents that do not move with the drag still move.)
 - M-5 A document switch, or the surface going away, ends the motion.
 
 ## Stage 3l verification (2026-12-04)
@@ -2183,3 +2184,31 @@ Which document is shown, when, and what is moved between documents is the app's.
 On the iPad simulator an app that switches documents during a touch (there and back to the
 first) got one edit, the app's. Not verified: AM-4 on iOS by an automated test or with the fix
 taken out; real fingers on an iPad.
+
+
+# NoteCore — Stage 3n Contract (Move Drafts and Motion During a Drag)
+
+An app shows, while contents are dragged, where the other contents will go when they are
+dropped (for example a group that makes room for a card, as icons do on a home screen). What
+goes where is the app's; the note tells it what a release would do and draws the others moving.
+
+- MD-1 `NoteMoveController.draft`: while contents are moved (the pointer's move or the app's,
+  AM-1), what a release would report now: the moving contents with their frames at the press
+  (`before`) and now (`after`), and the parent changes the drop would make (G-3, slots), the
+  same as the `.move` edit of a release at that moment (a pointer's unmoved release reports no
+  edit). Nil when nothing is moved or the controller is not attached. Observable on every
+  change, as `NoteConnectionController.draft` (CN-3).
+- MD-2 (changes M-4, 2026-12-08) While the user drags, contents that do not move with the drag
+  go to frames the app changes with its value (M-1, M-2), below the dragged contents; the
+  dragged contents and their descendants follow the pointer and are never moved by a motion.
+  During other operations (resize, rectangle selection, connection drafts, joints), and with
+  reduced motion, everything is drawn at the app's frames, as before. Hit testing and drop
+  targeting use the app's frames.
+
+## Stage 3n verification
+
+| Contract | Evidence |
+|---|---|
+| MD-1 | `NoteMoveDraftTests` (window events, macOS) |
+| MD-2 | `NoteFrameMotionTests.duringDrag` (pixels, window events, macOS) |
+

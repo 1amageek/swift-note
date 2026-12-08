@@ -135,6 +135,45 @@ extension WindowHostedTests {
             #expect(board.selection == ["a"] && !board.moves.end())
         }
 
+        @Test("While the pointer drags, the draft is what a release would report now, its drop into a container too; the release reports it; then there is none (MD-1)", .timeLimit(.minutes(1)))
+        func draft() throws {
+            let box = CGRect(x: 200, y: 100, width: 180, height: 180)
+            let start = CGRect(x: 20, y: 20, width: 40, height: 40)
+            let board = Board([Item(id: "box", frame: box, isBox: true), Item(id: "a", frame: start)])
+            let window = Self.makeWindow(board)
+            defer { window.close() }
+            #expect(board.moves.draft == nil)
+            Base.mouse(.leftMouseDown, CGPoint(x: 40, y: 40), in: window)
+            Base.mouse(.leftMouseDragged, CGPoint(x: 70, y: 40), in: window)
+            Base.mouse(.leftMouseDragged, CGPoint(x: 100, y: 40), in: window)
+            let outside = try #require(board.moves.draft)
+            #expect(outside.changes == [NoteFrameChange(id: "a", before: start, after: start.offsetBy(dx: 60, dy: 0))])
+            #expect(outside.parents.isEmpty && !outside.isDrivenByApp)
+
+            Base.mouse(.leftMouseDragged, CGPoint(x: 280, y: 180), in: window)
+            let over = try #require(board.moves.draft)
+            #expect(over.changes == [NoteFrameChange(id: "a", before: start, after: start.offsetBy(dx: 240, dy: 140))])
+            #expect(over.parents == [NoteParentChange(id: "a", before: nil, after: "box")])
+            #expect(board.edits.isEmpty)
+
+            Base.mouse(.leftMouseUp, CGPoint(x: 280, y: 180), in: window)
+            Base.settle(window)
+            #expect(board.edits == [.move(over.changes, routes: [], parents: over.parents)], "the release reports the last draft")
+            #expect(board.moves.draft == nil)
+        }
+
+        @Test("The app's move has a draft too, said to be the app's; a cancel ends it (MD-1)", .timeLimit(.minutes(1)))
+        func appDraft() throws {
+            let start = CGRect(x: 20, y: 20, width: 40, height: 40)
+            let board = Board([Item(id: "a", frame: start)])
+            let window = Self.makeWindow(board)
+            defer { window.close() }
+            #expect(board.moves.begin(["a"], at: .zero) && board.moves.move(to: CGPoint(x: 5, y: 7)))
+            let draft = try #require(board.moves.draft)
+            #expect(draft.isDrivenByApp && draft.changes == [NoteFrameChange(id: "a", before: start, after: start.offsetBy(dx: 5, dy: 7))])
+            #expect(board.moves.cancel() && board.moves.draft == nil)
+        }
+
         @Test("Nothing starts for a content that is not shown; a cancel and a document switch end it without an edit (AM-1, AM-3)", .timeLimit(.minutes(1)))
         func ends() throws {
             let board = Board([Item(id: "a", frame: CGRect(x: 20, y: 20, width: 40, height: 40))])

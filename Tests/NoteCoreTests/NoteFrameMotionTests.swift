@@ -145,6 +145,32 @@ extension WindowHostedTests {
             #expect(Self.ink(window) == CGRect(x: 40, y: 40, width: 40, height: 40))
         }
 
+        @Test("While the user drags, another content the app moves goes there; the dragged one stays at the pointer (MD-2)", .timeLimit(.minutes(1)))
+        func duringDrag() throws {
+            let board = Board([
+                Item(id: "a", frame: CGRect(x: 20, y: 40, width: 40, height: 40)),
+                Item(id: "b", frame: CGRect(x: 20, y: 200, width: 40, height: 40)),
+            ])
+            let window = Self.makeWindow(board)
+            defer { window.close() }
+            let dragged = CGRect(x: 0, y: 20, width: Base.size.width, height: 80)
+            let other = CGRect(x: 0, y: 180, width: Base.size.width, height: 80)
+            Base.mouse(.leftMouseDown, CGPoint(x: 40, y: 60), in: window)
+            for x in stride(from: 60, through: 140, by: 20) { Base.mouse(.leftMouseDragged, CGPoint(x: x, y: 60), in: window) }
+            // The app makes room for it: b moves while a is held.
+            board.set("b", CGPoint(x: 320, y: 200), moves: true)
+            Self.wait(0.35, window)
+            let middle = try #require(WindowHostedTests.inkBounds(of: window, in: other))
+            #expect(middle.minX > 60 && middle.minX < 300, "on its way: \(middle)")
+            #expect(try #require(WindowHostedTests.inkBounds(of: window, in: dragged)).minX == 120, "the dragged one is at the pointer")
+            Self.wait(0.9, window)
+            #expect(try #require(WindowHostedTests.inkBounds(of: window, in: other)).minX == 320)
+            #expect(try #require(WindowHostedTests.inkBounds(of: window, in: dragged)).minX == 120)
+            Base.mouse(.leftMouseUp, CGPoint(x: 140, y: 60), in: window)
+            Base.settle(window)
+            #expect(board.edits.count == 1 && board.frame("a")?.minX == 120)
+        }
+
         @Test("An operation during a motion acts on the app's frames (M-4)", .timeLimit(.minutes(1)))
         func operation() throws {
             let board = Board([Item(id: "a", frame: CGRect(x: 20, y: 100, width: 40, height: 40))])
