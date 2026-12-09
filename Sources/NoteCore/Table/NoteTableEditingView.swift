@@ -67,6 +67,9 @@ struct NoteTableEditingView: View {
         case .table:
             preferred = cell
             selection = target
+        case .nothing:
+            selectionTarget = (target, cell)
+            return
         }
         let anchor = layout.range(of: preferred).anchor
         // TS-8: a holding cell can be selected while text focus stays where it is.
@@ -87,17 +90,20 @@ struct NoteTableEditingView: View {
         let cell = layout.focusable(wanted) ?? layout.range(of: wanted).anchor
         // A selection made with another focus is stale: the app moved the focus.
         let current = selectionTarget.flatMap { $0.focus == nil || $0.focus == cell ? $0.target : nil }
-        let (kind, range) = (current ?? .cell(cell)).resolve(in: layout, focused: cell)
-        ui(context(layout: layout, cell: cell, selection: range, kind: kind, editsText: isEditingText))
+        let resolved = (current ?? .cell(cell)).resolve(in: layout, focused: cell)
+        ui(context(layout: layout, cell: cell, selection: resolved?.range, kind: resolved?.kind, editsText: isEditingText))
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             .onAppear {
+                // TT-5: only a double click starts editing the text.
+                let editsText = (startTapCount ?? 0) >= 2
                 // UI-8: the app's focus wins; otherwise the cell under the double click or tap.
                 if focused == nil {
                     let start = startPoint.map { layout.cell(at: $0) } ?? NoteTableCell(row: 0, column: 0)
-                    setFocus(layout.focusable(start) ?? start)
+                    // Stage 3r TN-1, TN-2: a double click selects the cell it edits; a tap or the
+                    // app's start makes the cell active and selects nothing in the table.
+                    setFocus(layout.focusable(start) ?? start, selection: editsText ? nil : .nothing)
                 }
-                // TT-5: only a double click starts editing the text.
-                isEditingText = (startTapCount ?? 0) >= 2
+                isEditingText = editsText
             }
             .onChange(of: isEditingText) { _, editsText in
                 // TT-6: without a cell editor the table's keys are the note's (Escape).
@@ -119,7 +125,7 @@ struct NoteTableEditingView: View {
     }
 
     private func context(
-        layout: NoteTableLayout, cell: NoteTableCell, selection: NoteTableCellRange, kind: NoteTableEditingContext.SelectionKind,
+        layout: NoteTableLayout, cell: NoteTableCell, selection: NoteTableCellRange?, kind: NoteTableEditingContext.SelectionKind?,
         editsText: Bool
     ) -> NoteTableEditingContext {
         let scheme = colorScheme

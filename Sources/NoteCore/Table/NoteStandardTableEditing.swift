@@ -10,7 +10,8 @@ import SwiftUI
 /// the column's side by side to the right of the column bar, the row's one above the other
 /// below the row bar (Stage 3p). The controls keep their size on the screen at any zoom (TP-4). A drag across cells selects a range, tinted; a button below the trailing corner
 /// merges it, or unmerges the active merged cell (Stage 3j TE-5). Only a double tap edits
-/// text: selecting never does.
+/// text: selecting never does. A table a click entered shows nothing selected: no ring, no
+/// tint, no name selected (Stage 3r TN-5).
 public struct NoteStandardTableEditing: View {
     let context: NoteTableEditingContext
     let ringColor: Color
@@ -33,11 +34,11 @@ public struct NoteStandardTableEditing: View {
     public var body: some View {
         let focused = context.focused
         let textRect = context.textRect(focused)
-        let selected = context.rect(of: context.selection)
         ZStack(alignment: .topLeading) {
             context.table
                 .overlay(alignment: .topLeading) {
-                    if showsSelectionFill {
+                    if showsSelectionFill, let selection = context.selection {
+                        let selected = context.rect(of: selection)
                         Rectangle()
                             .fill(ringColor.opacity(0.12))
                             .frame(width: selected.width, height: selected.height)
@@ -46,11 +47,13 @@ public struct NoteStandardTableEditing: View {
                     }
                 }
                 .overlay(alignment: .topLeading) {
-                    Rectangle()
-                        .strokeBorder(ringColor, lineWidth: 2)
-                        .frame(width: context.cellRect(focused).width - 2, height: context.cellRect(focused).height - 2)
-                        .offset(x: context.cellRect(focused).minX + 1, y: context.cellRect(focused).minY + 1)
-                        .allowsHitTesting(false)
+                    if Self.showsRing(context.selectionKind) {
+                        Rectangle()
+                            .strokeBorder(ringColor, lineWidth: 2)
+                            .frame(width: context.cellRect(focused).width - 2, height: context.cellRect(focused).height - 2)
+                            .offset(x: context.cellRect(focused).minX + 1, y: context.cellRect(focused).minY + 1)
+                            .allowsHitTesting(false)
+                    }
                 }
                 .contentShape(Rectangle())
                 .gesture(selectionDrag.exclusively(before: SpatialTapGesture().onEnded { value in
@@ -78,21 +81,33 @@ public struct NoteStandardTableEditing: View {
 
     private var showsSelectionFill: Bool {
         switch context.selectionKind {
+        case nil: false
         case .row, .column, .table: true
         case .cell, .range: context.selection != context.range(of: context.focused)
         }
     }
 
+    /// The ring marks the active cell while a cell, a range, a row or a column is selected:
+    /// not while nothing is, nor the whole table (Stage 3r TN-5).
+    static func showsRing(_ kind: NoteTableEditingContext.SelectionKind?) -> Bool {
+        switch kind {
+        case nil, .table: false
+        case .cell, .range, .row, .column: true
+        }
+    }
+
     private func isColumnSelected(_ column: Int) -> Bool {
+        guard let selection = context.selection else { return false }
         if case .table = context.selectionKind { return true }
         if case .row = context.selectionKind { return false }
-        return (context.selection.firstColumn...context.selection.lastColumn).contains(column)
+        return (selection.firstColumn...selection.lastColumn).contains(column)
     }
 
     private func isRowSelected(_ row: Int) -> Bool {
+        guard let selection = context.selection else { return false }
         if case .table = context.selectionKind { return true }
         if case .column = context.selectionKind { return false }
-        return (context.selection.firstRow...context.selection.lastRow).contains(row)
+        return (selection.firstRow...selection.lastRow).contains(row)
     }
 
     // MARK: - Headers and structure (Keynote-like)

@@ -424,6 +424,7 @@ extension WindowHostedTests {
             await InkIntegrationTests.settle(.milliseconds(400), in: window) { board.context != nil }
             #expect(board.editing == "table" && board.selection == ["table"])
             #expect(board.context?.focused == NoteTableCell(row: 1, column: 1))
+            #expect(board.context?.selectionKind == nil && board.context?.selection == nil, "the click selects nothing in the table (TN-1)")
             #expect(board.context?.isEditingText == false)
             #expect(!(window.firstResponder is NoteTextEditor.FocusingTextView))
             let before = board.table
@@ -469,6 +470,55 @@ extension WindowHostedTests {
             Self.click(CGPoint(x: 200, y: 100), in: window)
             await InkIntegrationTests.settle(.milliseconds(300), in: window) { board.selection == ["table"] }
             #expect(board.selection == ["table"] && board.editing == nil)
+        }
+
+        /// Whether the standard UI's ring is drawn around the cell whose top-left corner is at
+        /// `origin`: its 2-point stroke, 1 point in from the cell's top border, differs from the
+        /// empty cell 8 points further in.
+        static func ring(at origin: CGPoint, in window: NSWindow) -> Bool {
+            let edge = NoteExtensionPointTests.color(in: window, at: CGPoint(x: origin.x + 40, y: origin.y + 2))
+            let inside = NoteExtensionPointTests.color(in: window, at: CGPoint(x: origin.x + 40, y: origin.y + 10))
+            return abs(edge.r - inside.r) + abs(edge.g - inside.g) + abs(edge.b - inside.b) > 0.15
+        }
+
+        @Test("A click enters a table with nothing selected: no ring, no merge; a second click selects the cell, the corner every cell with no ring (Stage 3r)", .timeLimit(.minutes(1)))
+        func clickSelectsNothing() async throws {
+            let board = Board()
+            board.custom = false
+            board.editsOnTap = true
+            // No header row, so a whole-table selection could be merged.
+            board.table.headerRowCount = 0
+            let window = Self.makeWindow(board)
+            defer { window.close() }
+            // Cell (1, 1): x 110...200, y 46...72.
+            let origin = CGPoint(x: 110, y: 46)
+            #expect(!Self.ring(at: origin, in: window), "no ring before the table is edited")
+            Self.click(CGPoint(x: 150, y: 60), in: window)
+            await InkIntegrationTests.settle(.milliseconds(400), in: window) { board.context != nil }
+            #expect(board.editing == "table")
+            #expect(board.context?.focused == NoteTableCell(row: 1, column: 1))
+            #expect(board.context?.selectionKind == nil && board.context?.selection == nil, "TN-1")
+            #expect(board.context?.canMergeSelection == false && board.context?.canUnmerge == false, "TN-4")
+            #expect(!Self.ring(at: origin, in: window), "TN-5: no ring while nothing is selected")
+
+            // A second click, slower than a double click, selects the cell and rings it.
+            try await Task.sleep(for: .milliseconds(600))
+            Self.click(CGPoint(x: 150, y: 60), in: window)
+            await InkIntegrationTests.settle(.milliseconds(400), in: window) { board.context?.selectionKind == .cell }
+            #expect(board.context?.selectionKind == .cell)
+            #expect(board.context?.selection == NoteTableCellRange(NoteTableCell(row: 1, column: 1), NoteTableCell(row: 1, column: 1)))
+            #expect(board.context?.isEditingText == false)
+            #expect(Self.ring(at: origin, in: window), "the selected cell has its ring")
+
+            // The corner selects every cell; none of them is ringed. (`cacheDisplay` draws this
+            // state black, the corner's tinted glass, so the ring rule is checked on its own.)
+            Self.click(CGPoint(x: 5, y: 5), in: window)
+            await InkIntegrationTests.settle(.milliseconds(300), in: window) { board.context?.selectionKind == .table }
+            #expect(board.context?.selectionKind == .table)
+            #expect(board.context?.focused == NoteTableCell(row: 1, column: 1), "TP-3: the active cell stays")
+            #expect(!NoteStandardTableEditing.showsRing(.table) && !NoteStandardTableEditing.showsRing(nil), "TN-5")
+            #expect(NoteStandardTableEditing.showsRing(.cell) && NoteStandardTableEditing.showsRing(.range))
+            #expect(NoteStandardTableEditing.showsRing(.row(0)) && NoteStandardTableEditing.showsRing(.column(0)))
         }
 
         @Test("The table draws no selection; the note's decoration does (UI-9)", .timeLimit(.minutes(1)))

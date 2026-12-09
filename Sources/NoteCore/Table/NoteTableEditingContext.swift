@@ -5,7 +5,8 @@ import SwiftUI
 ///
 /// The active cell (`focused`) is where selections start and Tab, Shift-Tab and Return move
 /// from. Selection identifies the cells targeted by table actions, including range, row and
-/// column selections. Whether the active cell's text is edited is a third state
+/// column selections; a table a click entered has none until something in it is selected
+/// (Stage 3r TN-1). Whether the active cell's text is edited is a third state
 /// (`isEditingText`, Stage 3o TT-3): selecting never starts it; a double tap or `editText`
 /// does.
 @MainActor
@@ -25,9 +26,11 @@ public struct NoteTableEditingContext {
     /// The active cell: a merge's anchor or an unmerged cell. Its text is edited while
     /// `isEditingText`.
     public let focused: NoteTableCell
-    /// The selected cells, expanded to include every merge they touch.
-    public let selection: NoteTableCellRange
-    public let selectionKind: SelectionKind
+    /// The selected cells, expanded to include every merge they touch; nil while nothing in
+    /// the table is selected (a click entered it, Stage 3r TN-1).
+    public let selection: NoteTableCellRange?
+    /// What made the selection; nil exactly when `selection` is nil.
+    public let selectionKind: SelectionKind?
     /// Whether the active cell's text is edited (TT-3).
     public let isEditingText: Bool
     /// The table: grid, fills and cells, without the active cell's text while it is edited.
@@ -51,9 +54,11 @@ public struct NoteTableEditingContext {
         case row(Int)
         case column(Int)
         case table
+        /// Nothing in the table (Stage 3r TN-1).
+        case nothing
 
         @MainActor
-        func resolve(in layout: NoteTableLayout, focused: NoteTableCell) -> (kind: SelectionKind, range: NoteTableCellRange) {
+        func resolve(in layout: NoteTableLayout, focused: NoteTableCell) -> (kind: SelectionKind, range: NoteTableCellRange)? {
             let rows = layout.rowHeights.count
             let columns = layout.columnWidths.count
             switch self {
@@ -72,6 +77,8 @@ public struct NoteTableEditingContext {
                 return (.column(column), layout.expanded(range))
             case .table:
                 return (.table, NoteTableCellRange(NoteTableCell(row: 0, column: 0), NoteTableCell(row: rows - 1, column: columns - 1)))
+            case .nothing:
+                return nil
             }
         }
     }
@@ -82,7 +89,7 @@ public struct NoteTableEditingContext {
     }
 
     init(
-        layout: NoteTableLayout, focused: NoteTableCell, selection: NoteTableCellRange, selectionKind: SelectionKind,
+        layout: NoteTableLayout, focused: NoteTableCell, selection: NoteTableCellRange?, selectionKind: SelectionKind?,
         isEditingText: Bool, table: AnyView, editor: AnyView, pressCount: @escaping () -> Int,
         focusHandler: @escaping (NoteTableCell) -> Void, columnHandler: @escaping (Int, CGFloat) -> Void,
         rowHandler: @escaping (Int, CGFloat) -> Void, endHandler: @escaping () -> Void,
@@ -194,21 +201,26 @@ public struct NoteTableEditingContext {
     }
 
     /// Whether `mergeSelection()` merges: the selection has more than one cell, is not
-    /// already one merge, and lies in the header rows or in the body rows.
+    /// already one merge, and lies in the header rows or in the body rows. False while
+    /// nothing is selected (TN-4).
     public var canMergeSelection: Bool {
-        selection.cellCount > 1
+        guard let selection else { return false }
+        return selection.cellCount > 1
             && !layout.merges.contains(selection)
             && (selection.lastRow < layout.headerRowCount || selection.firstRow >= layout.headerRowCount)
     }
 
     /// Merges the selection into one cell (Stage 3j TM-2) and focuses it.
     public func mergeSelection() {
-        guard canMergeSelection else { return }
+        guard canMergeSelection, let selection else { return }
         structureHandler(.merge(selection))
     }
 
-    /// Whether the selection includes the focused merge.
-    public var canUnmerge: Bool { layout.merges.contains { $0.contains(focused) && selection.contains($0) } }
+    /// Whether the selection includes the focused merge; false while nothing is selected (TN-4).
+    public var canUnmerge: Bool {
+        guard let selection else { return false }
+        return layout.merges.contains { $0.contains(focused) && selection.contains($0) }
+    }
 
     /// Unmerges the focused merge; its text stays in the anchor.
     public func unmerge() {

@@ -2473,3 +2473,51 @@ NoteTextBox(text: $text, font: .body, color: .secondary, insets: insets,
 | TL-3 | `NoteTextLeadTests.composition`: marked text survives a re-render (red before the fix, green after) |
 | TL-6 | `NoteTextLeadTests.prompt`: an empty edited box shows its prompt; typing hides it, deleting shows it again, marked text hides it |
 | TL-4, TL-5 | The full `NoteCoreTests` (367 tests, 64 suites) pass on macOS; the package builds for the iOS Simulator. The iOS editor's fit and composition are compiled, not run |
+
+---
+
+# NoteCore — Stage 3r Contract (A Table Entered with Nothing Selected)
+
+Status: contract for implementation (2026-12-09). A click on a table showed its bars and also
+a ring and the column's and row's names selected around the clicked cell, so a table the
+person had only selected looked as if a cell were selected (the person: "テーブルを選択して
+セルを選択してない時にセルが選択状態になっている"). In Keynote the first click selects the table
+and a second click a cell; the corner selects every cell, which is a third state.
+
+## Public contract (changes)
+
+```swift
+public struct NoteTableEditingContext {
+    public let selection: NoteTableCellRange?          // nil: nothing in the table is selected
+    public let selectionKind: SelectionKind?           // nil exactly when `selection` is nil
+}
+```
+
+## Rules
+
+- TN-1 A tap start (`noteEditingStartTapCount == 1`) and an app start (nil) without the app's
+  focus select nothing in the table: `selection` and `selectionKind` are nil. The active cell
+  still exists (TT-3): the cell under the tap, or (0, 0), from which a drag, Tab or a later
+  selection starts; no text is edited.
+- TN-2 A double-click start edits the text of the cell under the point (TT-5); a start with the
+  app's focus selects that cell (UI-8). Both select a cell as before.
+- TN-3 Nothing stays selected until a selection (`selectCell`, `selectRow`, `selectColumn`,
+  `selectTable`, `extendSelection`), `editText` or a focus move (`focus(_:)`, the app's
+  binding), each of which selects what it did before.
+- TN-4 With nothing selected, `canMergeSelection` and `canUnmerge` are false.
+- TN-5 The standard UI draws the ring around the active cell only while a cell or a range is
+  selected, or a row or a column (as before): not while nothing is selected and not while the
+  whole table is (the corner selects every cell, none of them in particular). With nothing
+  selected no name in the bars shows selected and no tint is drawn.
+
+Supersedes: TT-5's "A tap start (count 1) and an app start (nil) select the cell under the
+point, or the app's focus, or (0, 0)" (they make it the active cell and select nothing);
+TT-7's "The ring marks the active cell" (TN-5).
+
+## Stage 3r verification (2026-12-09)
+
+| Rule | Evidence |
+|---|---|
+| TN-1, TN-4, TN-5 | `NoteTableUIIntegrationTests.clickSelectsNothing`: a click enters a header-less table with the clicked cell active, `selection` and `selectionKind` nil, no Merge, no ring (pixels); a second click selects the cell and rings it; the corner selects the table with the active cell kept. Red before the change (the first click selected the cell and drew its ring). `tapEditsTable` asserts nil after the click |
+| TN-5 (whole table) | `NoteStandardTableEditing.showsRing`: false for nil and `.table`, true for a cell, range, row and column (`cacheDisplay` draws the corner-selected state black, so no pixels); Auteur's table card captured with `screencapture -l` after a click (no ring), a second click (the ring) and the corner (the tint, no ring) |
+| TN-2, TN-3 | `doubleClickFromUnedited`, `standardClickSelects`, `standardStructure`, `customSelection`, `appFocusCollapsesSelection` unchanged and passing; the table suites (56 tests, 8 suites) pass on macOS |
