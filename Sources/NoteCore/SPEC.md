@@ -2458,6 +2458,11 @@ NoteTextBox(text: $text, font: .body, color: .secondary, insets: insets,
 - TL-4 An empty box draws its prompt in the lead's font (secondary), and needs one line of
   the lead's height.
 - TL-5 A box without a lead behaves as before (Stage 2d, TextKit 2).
+- TL-6 While the editor holds no text (marked text counts as text), it shows the prompt
+  where the display draws it, in the display's attributes (TL-4); it takes no events and
+  goes as soon as anything is typed or composed. Added 2026-12-09: before, the prompt was
+  drawn only by the display, so an empty box being edited showed nothing at all (found by
+  Auteur, a picture card's empty title).
 
 ## Verification (2026-12-09)
 
@@ -2466,4 +2471,5 @@ NoteTextBox(text: $text, font: .body, color: .secondary, insets: insets,
 | TL-1 | `NoteTextLeadTests.layout`: a 24 pt bold lead over 13 pt body measures the lead line, `spacingAfter` and the body lines; a lead with no body measures the lead line alone (28.0), no spacing after a last paragraph. Auteur's note card, display and editing captured on a dark Canvas at zoom 1 and 2: the title and the body start at the same place |
 | TL-2 | `NoteTextLeadTests.typing`: in a window, typing after the lead's line break takes the body's font, in the lead the lead's |
 | TL-3 | `NoteTextLeadTests.composition`: marked text survives a re-render (red before the fix, green after) |
-| TL-4, TL-5 | The full `NoteCoreTests` (366 tests, 64 suites) pass on macOS; the package builds for the iOS Simulator. The iOS editor's fit and composition are compiled, not run |
+| TL-6 | `NoteTextLeadTests.prompt`: an empty edited box shows its prompt; typing hides it, deleting shows it again, marked text hides it |
+| TL-4, TL-5 | The full `NoteCoreTests` (367 tests, 64 suites) pass on macOS; the package builds for the iOS Simulator. The iOS editor's fit and composition are compiled, not run |

@@ -143,6 +143,50 @@ extension WindowHostedTests {
             #expect(board.items[0].text == "Title\n加")
             #expect(Self.font(editor, at: 6) == 13, "the committed text is the body's")
         }
+
+        struct PromptView: View {
+            @Bindable var board: Board
+            var body: some View {
+                Note(editing: $board.editing) {
+                    NoteContents(board.items, frame: \.frame) { _ in
+                        NoteTextBox(text: board.text, font: Font(NoteTextLeadTests.bodyFont), prompt: "Title")
+                    }
+                    .editable { _ in true }
+                }
+            }
+        }
+
+        static func promptShown(_ editor: NSTextView) -> Bool? {
+            editor.subviews.first { $0 is NoteTextEditor.PromptView }.map { !$0.isHidden }
+        }
+
+        @Test("TL-6: an empty edited box shows its prompt until something is typed or composed")
+        func prompt() throws {
+            SurfaceHostingTesting.acceptsFirstMouse = true
+            let board = Board()
+            board.items[0].text = ""
+            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 300), styleMask: [.titled], backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            window.contentView = NSHostingView(rootView: PromptView(board: board))
+            window.orderFrontRegardless()
+            defer { window.close() }
+            board.editing = "t"
+            WindowHostedTests.waitUntil(timeout: 2, in: window) { window.firstResponder is NSTextView }
+            let editor = try #require(window.firstResponder as? NSTextView, "the edited text box did not take keyboard focus")
+            WindowHostedTests.waitUntil(timeout: 1, in: window) { Self.promptShown(editor) == true }
+            #expect(Self.promptShown(editor) == true, "the empty box shows its prompt while edited")
+
+            NoteTextLineBreakTests.key(0, "a", in: window)
+            WindowHostedTests.waitUntil(timeout: 1, in: window) { board.items[0].text == "a" }
+            #expect(Self.promptShown(editor) == false, "typing hides it")
+            editor.deleteBackward(nil)
+            WindowHostedTests.waitUntil(timeout: 1, in: window) { board.items[0].text.isEmpty && Self.promptShown(editor) == true }
+            #expect(Self.promptShown(editor) == true, "emptied, it shows again")
+
+            editor.setMarkedText("か", selectedRange: NSRange(location: 1, length: 0), replacementRange: NSRange(location: NSNotFound, length: 0))
+            #expect(Self.promptShown(editor) == false, "a composition hides it")
+            editor.unmarkText()
+        }
     }
 }
 #endif

@@ -18,6 +18,17 @@ public enum NoteTextCommand: Sendable, Hashable {
     case tab, backtab, newline, escape
 }
 
+extension NoteTextEditor {
+    /// The box's prompt in the display's attributes (TL-4), for the editor to show while the
+    /// box is empty (TL-6); nil when the box has none.
+    @MainActor
+    static func promptLayout(_ style: NoteTextStyle, environment: EnvironmentValues, width: CGFloat) -> NoteTextLayout? {
+        guard !style.prompt.isEmpty else { return nil }
+        let attributes = NoteTextAttributes(style, fontContext: environment.fontResolutionContext, scheme: environment.colorScheme, secondary: true)
+        return NoteTextLayout(attributed: attributes.attributedString(style.prompt), width: style.wraps && width > 1 ? width : nil)
+    }
+}
+
 #if os(macOS)
 import AppKit
 
@@ -66,6 +77,10 @@ struct NoteTextEditor: NSViewRepresentable {
         }
         // TL-3: nothing is set while an input method composes.
         coordinator.restyle(view)
+        // The prompt is laid out while the box is empty, where it shows (TL-6).
+        if view.string.isEmpty || (view.prompt == nil) != style.prompt.isEmpty {
+            view.prompt = NoteTextEditor.promptLayout(style, environment: environment, width: view.bounds.width)
+        }
         // `.autocorrectionDisabled()` turns off spelling correction and checking (for
         // text that is not prose, such as code or formulas).
         // Otherwise the text view keeps the user's own settings.
@@ -133,6 +148,7 @@ struct NoteTextEditor: NSViewRepresentable {
 
         func textDidChange(_ notification: Notification) {
             guard let view = notification.object as? NSTextView else { return }
+            (view as? FocusingTextView)?.updatePrompt()
             text.wrappedValue = view.string
             restyle(view)
             requestFit(view)
@@ -149,12 +165,63 @@ struct NoteTextEditor: NSViewRepresentable {
     }
 
     /// Takes keyboard focus when it joins a window, with the insertion point at the end.
+    /// Shows the box's prompt while it holds no text, marked text included (TL-6).
     final class FocusingTextView: NSTextView {
+        private let promptView = PromptView()
+
+        /// The prompt laid out as the display lays it out; nil for a box without one.
+        var prompt: NoteTextLayout? {
+            didSet {
+                promptView.layout = prompt
+                updatePrompt()
+            }
+        }
+
+        func updatePrompt() {
+            if promptView.superview == nil {
+                promptView.autoresizingMask = [.width, .height]
+                addSubview(promptView)
+            }
+            promptView.frame = bounds
+            promptView.isHidden = prompt == nil || !string.isEmpty
+        }
+
+        override func didChangeText() {
+            super.didChangeText()
+            updatePrompt()
+        }
+
+        override func setMarkedText(_ string: Any, selectedRange: NSRange, replacementRange: NSRange) {
+            super.setMarkedText(string, selectedRange: selectedRange, replacementRange: replacementRange)
+            updatePrompt()
+        }
+
+        override func unmarkText() {
+            super.unmarkText()
+            updatePrompt()
+        }
+
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
             guard let window else { return }
             window.makeFirstResponder(self)
             setSelectedRange(NSRange(location: (string as NSString).length, length: 0))
+        }
+    }
+
+    /// Draws the prompt where the text would start; it takes no events.
+    final class PromptView: NSView {
+        var layout: NoteTextLayout? {
+            didSet { needsDisplay = true }
+        }
+
+        override var isFlipped: Bool { true }
+
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+        override func draw(_ dirtyRect: NSRect) {
+            guard let layout, let context = NSGraphicsContext.current?.cgContext else { return }
+            layout.draw(in: context)
         }
     }
 }
@@ -219,6 +286,10 @@ struct NoteTextEditor: UIViewRepresentable {
         }
         // TL-3: nothing is set while an input method composes.
         coordinator.restyle(view)
+        // The prompt is laid out while the box is empty, where it shows (TL-6).
+        if view.text.isEmpty || (view.prompt == nil) != style.prompt.isEmpty {
+            view.prompt = NoteTextEditor.promptLayout(style, environment: environment, width: view.bounds.width)
+        }
         // `.autocorrectionDisabled()` turns off correction and spell checking (for text that
         // is not prose, such as code or formulas). Applied when changed, so an edit in
         // progress keeps its keyboard.
@@ -274,6 +345,7 @@ struct NoteTextEditor: UIViewRepresentable {
         }
 
         func textViewDidChange(_ textView: UITextView) {
+            (textView as? FocusingTextView)?.updatePrompt()
             text.wrappedValue = textView.text
             restyle(textView)
             guard let fit, let attributes else { return }
@@ -294,6 +366,37 @@ struct NoteTextEditor: UIViewRepresentable {
     /// Takes keyboard focus when it joins a window, with the insertion point at the end.
     final class FocusingTextView: UITextView {
         weak var coordinator: Coordinator?
+        private let promptView = PromptView()
+
+        /// The prompt laid out as the display lays it out; nil for a box without one. Shown
+        /// while the view holds no text, marked text included (TL-6).
+        var prompt: NoteTextLayout? {
+            didSet {
+                promptView.layout = prompt
+                updatePrompt()
+            }
+        }
+
+        func updatePrompt() {
+            if promptView.superview == nil {
+                promptView.isUserInteractionEnabled = false
+                promptView.backgroundColor = .clear
+                promptView.contentMode = .redraw
+                insertSubview(promptView, at: 0)
+            }
+            promptView.frame = bounds
+            promptView.isHidden = prompt == nil || !text.isEmpty
+        }
+
+        override func setMarkedText(_ markedText: String?, selectedRange: NSRange) {
+            super.setMarkedText(markedText, selectedRange: selectedRange)
+            updatePrompt()
+        }
+
+        override func unmarkText() {
+            super.unmarkText()
+            updatePrompt()
+        }
 
         override var keyCommands: [UIKeyCommand]? {
             // Marked text (an input method composing) takes its own Return, Tab and Escape.
@@ -335,6 +438,18 @@ struct NoteTextEditor: UIViewRepresentable {
             guard window != nil else { return }
             becomeFirstResponder()
             selectedRange = NSRange(location: (text as NSString).length, length: 0)
+        }
+    }
+
+    /// Draws the prompt where the text would start; it takes no touches.
+    final class PromptView: UIView {
+        var layout: NoteTextLayout? {
+            didSet { setNeedsDisplay() }
+        }
+
+        override func draw(_ rect: CGRect) {
+            guard let layout, let context = UIGraphicsGetCurrentContext() else { return }
+            layout.draw(in: context)
         }
     }
 }
