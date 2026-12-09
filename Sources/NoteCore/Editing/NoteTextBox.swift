@@ -39,10 +39,11 @@ public struct NoteTextBox: View {
         alignment: TextAlignment = .leading,
         insets: EdgeInsets = EdgeInsets(),
         prompt: String = "",
-        sizing: NoteTextSizing = .fixed
+        sizing: NoteTextSizing = .fixed,
+        lead: NoteTextLead? = nil
     ) {
         self._text = text
-        self.style = NoteTextStyle(font: font, color: color, alignment: alignment, insets: insets, prompt: prompt, sizing: sizing)
+        self.style = NoteTextStyle(font: font, color: color, alignment: alignment, insets: insets, prompt: prompt, sizing: sizing, lead: lead)
     }
 
     /// The factor a `.fitSize` box's font size is scaled by when the box is resized from
@@ -77,6 +78,8 @@ struct NoteTextStyle: Sendable, Equatable {
     var insets: EdgeInsets
     var prompt: String
     var sizing: NoteTextSizing
+    /// The first paragraph's own font and color (Stage 3q); nil: one style for all.
+    var lead: NoteTextLead? = nil
 
     var wraps: Bool { sizing != .fitSize }
 
@@ -122,18 +125,15 @@ private struct NoteTextDisplay: View, Equatable {
 
     var body: some View {
         let isPrompt = text.isEmpty
-        let font = NoteTextLayout.platformFont(style.font, in: fontContext)
+        let attributes = NoteTextAttributes(style, fontContext: fontContext, scheme: colorScheme, secondary: isPrompt)
         let textWidth = max(1, width - style.insets.leading - style.insets.trailing)
         let layout = NoteTextLayout(
-            text: isPrompt ? style.prompt : text,
-            font: font,
-            color: NoteTextLayout.color(style.color, secondary: isPrompt, scheme: colorScheme),
-            width: style.wraps ? textWidth : nil,
-            alignment: NoteTextLayout.alignment(style.alignment)
+            attributed: attributes.attributedString(isPrompt ? style.prompt : text),
+            width: style.wraps ? textWidth : nil
         )
-        // An empty box still needs one line of height.
+        // An empty box still needs one line of height: the lead's when it has one (TL-4).
         let used = isPrompt && style.prompt.isEmpty
-            ? NoteTextLayout(text: " ", font: font, color: .clear, width: nil).usedSize
+            ? NoteTextLayout(attributed: attributes.attributedString(" "), width: nil).usedSize
             : layout.usedSize
         let origin = CGPoint(x: style.insets.leading, y: style.insets.top)
         // A fitting-size box drawn wider than its text (during a live resize with a

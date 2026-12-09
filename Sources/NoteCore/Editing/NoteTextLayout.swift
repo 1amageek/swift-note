@@ -32,15 +32,20 @@ final class NoteTextLayout {
     private let container: NSTextContainer
 
     /// - Parameter width: wrapping width, or nil for no wrapping.
-    init(text: String, font: NotePlatformFont, color: NotePlatformColor, width: CGFloat?, alignment: NSTextAlignment = .natural) {
+    convenience init(text: String, font: NotePlatformFont, color: NotePlatformColor, width: CGFloat?, alignment: NSTextAlignment = .natural) {
+        self.init(
+            attributed: NSAttributedString(string: text, attributes: Self.attributes(font: font, color: color, alignment: alignment)),
+            width: width
+        )
+    }
+
+    /// - Parameter width: wrapping width, or nil for no wrapping.
+    init(attributed: NSAttributedString, width: CGFloat?) {
         container = NSTextContainer(size: CGSize(width: width ?? .greatestFiniteMagnitude, height: .greatestFiniteMagnitude))
         Self.configure(manager, container)
         manager.textContainer = container
         contentStorage.addTextLayoutManager(manager)
-        contentStorage.attributedString = NSAttributedString(
-            string: text,
-            attributes: Self.attributes(font: font, color: color, alignment: alignment)
-        )
+        contentStorage.attributedString = attributed
         manager.ensureLayout(for: manager.documentRange)
     }
 
@@ -59,9 +64,10 @@ final class NoteTextLayout {
     }
 
     /// Text attributes shared by the display and the editor.
-    static func attributes(font: NotePlatformFont, color: NotePlatformColor, alignment: NSTextAlignment) -> [NSAttributedString.Key: Any] {
+    static func attributes(font: NotePlatformFont, color: NotePlatformColor, alignment: NSTextAlignment, spacingAfter: CGFloat = 0) -> [NSAttributedString.Key: Any] {
         let paragraph = NSMutableParagraphStyle()
         paragraph.alignment = alignment
+        paragraph.paragraphSpacing = spacingAfter
         return [.font: font, .foregroundColor: color, .paragraphStyle: paragraph]
     }
 

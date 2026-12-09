@@ -57,19 +57,15 @@ struct NoteTextEditor: NSViewRepresentable {
         coordinator.endEditing = context.environment.noteEndEditing
         coordinator.onCommand = onCommand
         let environment = context.environment
-        let attributes = NoteTextLayout.attributes(
-            font: NoteTextLayout.platformFont(style.font, in: environment.fontResolutionContext),
-            color: NoteTextLayout.color(style.color, secondary: false, scheme: environment.colorScheme),
-            alignment: NoteTextLayout.alignment(style.alignment)
-        )
-        if view.string != text {
+        let attributes = NoteTextAttributes(style, fontContext: environment.fontResolutionContext, scheme: environment.colorScheme)
+        coordinator.attributes = attributes
+        // While an input method composes, the binding has not been told the marked text yet:
+        // writing it back would end the composition (TL-3).
+        if view.string != text, !view.hasMarkedText() {
             view.string = text
         }
-        if let storage = view.textStorage, storage.length > 0,
-           (storage.attributes(at: 0, effectiveRange: nil) as NSDictionary) != (attributes as NSDictionary) {
-            storage.setAttributes(attributes, range: NSRange(location: 0, length: storage.length))
-        }
-        view.typingAttributes = attributes
+        // TL-3: nothing is set while an input method composes.
+        coordinator.restyle(view)
         // `.autocorrectionDisabled()` turns off spelling correction and checking (for
         // text that is not prose, such as code or formulas).
         // Otherwise the text view keeps the user's own settings.
@@ -94,7 +90,24 @@ struct NoteTextEditor: NSViewRepresentable {
         var fit: NoteFitAction?
         var endEditing: NoteEndEditingAction?
         var onCommand: (@MainActor (NoteTextCommand) -> Bool)?
+        /// The text's attributes (Stage 3q), from the style in the view's environment.
+        var attributes: NoteTextAttributes?
         init(text: Binding<String>) { self.text = text }
+
+        /// Sets the lead's and the body's attributes and the typing attributes at the caret
+        /// (TL-1, TL-2), unless an input method is composing (TL-3).
+        func restyle(_ view: NSTextView) {
+            guard let attributes, !view.hasMarkedText() else { return }
+            if let storage = view.textStorage {
+                attributes.apply(to: storage)
+            }
+            view.typingAttributes = attributes.typing(at: view.selectedRange().location, in: view.string as NSString)
+        }
+
+        func textViewDidChangeSelection(_ notification: Notification) {
+            guard let view = notification.object as? NSTextView, let attributes, !view.hasMarkedText() else { return }
+            view.typingAttributes = attributes.typing(at: view.selectedRange().location, in: view.string as NSString)
+        }
 
         /// NSTextView maps Escape to `complete:` (and `cancelOperation:`); both end editing
         /// unless the owner handles them. Tab, Shift-Tab and Return go to the owner first.
@@ -121,6 +134,7 @@ struct NoteTextEditor: NSViewRepresentable {
         func textDidChange(_ notification: Notification) {
             guard let view = notification.object as? NSTextView else { return }
             text.wrappedValue = view.string
+            restyle(view)
             requestFit(view)
         }
 
@@ -196,19 +210,15 @@ struct NoteTextEditor: UIViewRepresentable {
         coordinator.onCommand = onCommand
         coordinator.endEditing = context.environment.noteEndEditing
         let environment = context.environment
-        let attributes = NoteTextLayout.attributes(
-            font: NoteTextLayout.platformFont(style.font, in: environment.fontResolutionContext),
-            color: NoteTextLayout.color(style.color, secondary: false, scheme: environment.colorScheme),
-            alignment: NoteTextLayout.alignment(style.alignment)
-        )
-        if view.text != text {
+        let attributes = NoteTextAttributes(style, fontContext: environment.fontResolutionContext, scheme: environment.colorScheme)
+        coordinator.attributes = attributes
+        // While an input method composes, the binding has not been told the marked text yet:
+        // writing it back would end the composition (TL-3).
+        if view.text != text, view.markedTextRange == nil {
             view.text = text
         }
-        let storage = view.textStorage
-        if storage.length > 0, (storage.attributes(at: 0, effectiveRange: nil) as NSDictionary) != (attributes as NSDictionary) {
-            storage.setAttributes(attributes, range: NSRange(location: 0, length: storage.length))
-        }
-        view.typingAttributes = attributes
+        // TL-3: nothing is set while an input method composes.
+        coordinator.restyle(view)
         // `.autocorrectionDisabled()` turns off correction and spell checking (for text that
         // is not prose, such as code or formulas). Applied when changed, so an edit in
         // progress keeps its keyboard.
@@ -224,7 +234,6 @@ struct NoteTextEditor: UIViewRepresentable {
         if !style.wraps {
             view.textContainer.size = CGSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
         }
-        coordinator.measuring = (attributes, NoteTextLayout.alignment(style.alignment))
     }
 
     @MainActor
@@ -234,9 +243,23 @@ struct NoteTextEditor: UIViewRepresentable {
         var fit: NoteFitAction?
         var onCommand: (@MainActor (NoteTextCommand) -> Bool)?
         var endEditing: NoteEndEditingAction?
-        /// The text's attributes and alignment, to measure it as the display lays it out.
-        var measuring: (attributes: [NSAttributedString.Key: Any], alignment: NSTextAlignment)?
+        /// The text's attributes (Stage 3q), to style the editor and to measure the text as
+        /// the display lays it out.
+        var attributes: NoteTextAttributes?
         init(text: Binding<String>) { self.text = text }
+
+        /// Sets the lead's and the body's attributes and the typing attributes at the caret
+        /// (TL-1, TL-2), unless an input method is composing (TL-3).
+        func restyle(_ view: UITextView) {
+            guard let attributes, view.markedTextRange == nil else { return }
+            attributes.apply(to: view.textStorage)
+            view.typingAttributes = attributes.typing(at: view.selectedRange.location, in: view.text as NSString)
+        }
+
+        func textViewDidChangeSelection(_ textView: UITextView) {
+            guard let attributes, textView.markedTextRange == nil else { return }
+            textView.typingAttributes = attributes.typing(at: textView.selectedRange.location, in: textView.text as NSString)
+        }
 
         /// A key command: the owner first; Escape then ends editing, and Tab and Return
         /// insert their characters.
@@ -252,15 +275,14 @@ struct NoteTextEditor: UIViewRepresentable {
 
         func textViewDidChange(_ textView: UITextView) {
             text.wrappedValue = textView.text
-            guard let fit, let measuring,
-                  let font = measuring.attributes[.font] as? NotePlatformFont,
-                  let color = measuring.attributes[.foregroundColor] as? NotePlatformColor else { return }
+            restyle(textView)
+            guard let fit, let attributes else { return }
             // Measured apart from the text view: a non-scrolling UITextView keeps its
             // container as tall as itself, so its own layout holds only the lines that fit
             // the old height, and a fitting box would shrink back to them.
             let layout = NoteTextLayout(
-                text: textView.text, font: font, color: color,
-                width: style.wraps ? textView.bounds.width : nil, alignment: measuring.alignment
+                attributed: attributes.attributedString(textView.text),
+                width: style.wraps ? textView.bounds.width : nil
             )
             let boxWidth = textView.bounds.width + style.insets.leading + style.insets.trailing
             if let size = style.fitSize(used: layout.usedSize, boxWidth: boxWidth) {

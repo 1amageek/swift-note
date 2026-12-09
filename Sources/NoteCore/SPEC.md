@@ -2414,3 +2414,56 @@ table); Stage 3i UI-6's sizes of the bars and buttons.
 
 Not verified: TP-8 by an automated test (the measure needs a window capture); iOS taps on the
 corner and the buttons.
+
+---
+
+# NoteCore — Stage 3q Contract (A Text's Lead Paragraph)
+
+Status: contract for implementation (2026-12-09). An app whose card shows a title above its
+body (Auteur's note cards) edits both in place, in one text, as they look (the person:
+"テキストの入力はKeynoteのように直接したい"; chosen: "表示と同じ見た目"). Two text boxes
+in one content cannot: each editor takes the focus when it joins the window.
+
+## Public contract (additions)
+
+```swift
+public struct NoteTextLead: Sendable, Equatable {
+    public var font: Font
+    public var color: Color?          // nil: the label color
+    public var spacingAfter: CGFloat  // between the lead and the next paragraph
+    public init(font: Font, color: Color? = nil, spacingAfter: CGFloat = 0)
+}
+
+NoteTextBox(text: $text, font: .body, color: .secondary, insets: insets,
+            prompt: "Title", sizing: .fitHeight,
+            lead: NoteTextLead(font: .headline, spacingAfter: 6))
+```
+
+## Rules
+
+- TL-1 The lead paragraph is the text up to and including the first line break (all of it
+  when there is none). It is drawn, measured and edited in the lead's font and color,
+  followed by `spacingAfter`; the rest in the box's font and color. The display, the fit
+  measurement and the editor (macOS and iOS) use the same attributes, so the editor shows
+  the text where the display drew it and a fitting box takes the same height in both.
+- TL-2 Typing a line break in the lead moves the text after it into the body; deleting the
+  lead's line break joins the next paragraph into the lead. Text typed at a caret takes the
+  attributes of the paragraph the caret is in (after the lead's line break: the body's).
+- TL-3 While an input method composes (marked text), the editor sets no attributes and no
+  typing attributes; they are set when the composition is committed, so composing is never
+  interrupted. Nor does it write the app's text back while composing: the binding has not
+  been told the marked text yet, and before this stage a re-render during a composition
+  (a frame change, any update) replaced the text and ended it (found by
+  `NoteTextLeadTests.composition`).
+- TL-4 An empty box draws its prompt in the lead's font (secondary), and needs one line of
+  the lead's height.
+- TL-5 A box without a lead behaves as before (Stage 2d, TextKit 2).
+
+## Verification (2026-12-09)
+
+| Rule | Evidence |
+|---|---|
+| TL-1 | `NoteTextLeadTests.layout`: a 24 pt bold lead over 13 pt body measures the lead line, `spacingAfter` and the body lines; a lead with no body measures the lead line alone (28.0), no spacing after a last paragraph. Auteur's note card, display and editing captured on a dark Canvas at zoom 1 and 2: the title and the body start at the same place |
+| TL-2 | `NoteTextLeadTests.typing`: in a window, typing after the lead's line break takes the body's font, in the lead the lead's |
+| TL-3 | `NoteTextLeadTests.composition`: marked text survives a re-render (red before the fix, green after) |
+| TL-4, TL-5 | The full `NoteCoreTests` (366 tests, 64 suites) pass on macOS; the package builds for the iOS Simulator. The iOS editor's fit and composition are compiled, not run |
