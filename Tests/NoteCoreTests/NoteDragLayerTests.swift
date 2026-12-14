@@ -270,15 +270,20 @@ extension WindowHostedTests {
 
         @Test("The app's style shows the move: scaled about the press point, which stays under the pointer, and back (DL-7)", .timeLimit(.minutes(1)))
         func style() throws {
-            for (press, to, inside, outside) in [
+            let zoomed = Viewport(offset: CGPoint(x: 10, y: 10), zoom: 2)
+            for (viewport, press, to, inside, outside) in [
                 // Pressed at the card's centre: it shrinks around the pointer.
-                (CGPoint(x: 100, y: 80), CGPoint(x: 100, y: 250), [CGPoint(x: 100, y: 250), CGPoint(x: 112, y: 257)],
+                (Viewport(), CGPoint(x: 100, y: 80), CGPoint(x: 100, y: 250), [CGPoint(x: 100, y: 250), CGPoint(x: 112, y: 257)],
                  [CGPoint(x: 150, y: 250), CGPoint(x: 100, y: 215), CGPoint(x: 100, y: 285)]),
                 // Pressed near its top left corner: the corner side stays at the pointer.
-                (CGPoint(x: 60, y: 60), CGPoint(x: 60, y: 230), [CGPoint(x: 60, y: 230), CGPoint(x: 80, y: 240)],
+                (Viewport(), CGPoint(x: 60, y: 60), CGPoint(x: 60, y: 230), [CGPoint(x: 60, y: 230), CGPoint(x: 80, y: 240)],
                  [CGPoint(x: 100, y: 235), CGPoint(x: 150, y: 280), CGPoint(x: 45, y: 215)]),
+                // At zoom 2 off the origin: the card's centre at (210, 250) on screen, 240×160.
+                (zoomed, CGPoint(x: 100, y: 80), CGPoint(x: 100, y: 120), [CGPoint(x: 210, y: 250), CGPoint(x: 232, y: 264)],
+                 [CGPoint(x: 300, y: 250), CGPoint(x: 210, y: 215), CGPoint(x: 210, y: 290)]),
             ] {
                 let board = Board(layers: .styled)
+                board.viewport = viewport
                 let window = Self.makeWindow(board)
                 defer { window.close() }
                 #expect(board.moves.begin(["a"], at: press))
