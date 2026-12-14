@@ -123,4 +123,12 @@ public struct InkTool: Sendable, Hashable {
     public static func marker(_ color: InkColor = InkColor(red: 1, green: 0.85, blue: 0, alpha: 0.4), width: Double = 16) -> InkTool {
         InkTool(kind: .marker, color: color, width: width)
     }
+
+    /// The diameter, in screen points, of what the tool lays down at a sample of `force`
+    /// (0…1; nil for input without force, a mouse or a finger): a pen's follows the force,
+    /// a marker's is its width (I-R-8). An app shows it to mark where the tool will draw.
+    public func nibDiameter(force: Double? = nil) -> Double {
+        let sample = InkSample(location: .zero, force: force)
+        return Double(InkOutline.halfWidth(sample, kind: kind, width: width)) * 2
+    }
 }

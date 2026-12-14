@@ -47,6 +47,9 @@ width controls are the app's views.
 - Width is in screen points: a stroke looks as wide as the tool while drawn, at any
   zoom (SPEC I-D-4).
 - Marker: translucent, does not darken where one stroke crosses itself.
+- `InkTool.nibDiameter(force:)` gives the width a tool lays down on screen (a pen's at
+  that force, 0.75 of its width without force; a marker's its width), so an app can mark
+  where it will draw at the true size.
 - Adaptive color: near-black ink follows the appearance (black on light, white on
   dark) when the app marks the color adaptive.
 - Erasers (the app offers the kinds it wants, as PencilKit's tool picker does):

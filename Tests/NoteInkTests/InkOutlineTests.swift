@@ -15,6 +15,24 @@ struct InkOutlineTests {
         return InkStroke(kind: kind, color: .black, width: width, samples: samples)
     }
 
+    @Test("A tool's nib diameter is the width of the line it draws: a pen's at its force, unforced 0.75; a marker's its width", .timeLimit(.minutes(1)))
+    func nibDiameter() {
+        let cases: [(InkTool, Double?, Double)] = [
+            (.pen(width: 8), nil, 6),
+            (.pen(width: 8), 1, 8),
+            (.pen(width: 8), 0, 8 * InkOutline.minimumForceWidth),
+            (.marker(width: 16), nil, 16),
+            (.marker(width: 16), 0.2, 16),
+        ]
+        for (tool, force, expected) in cases {
+            #expect(abs(tool.nibDiameter(force: force) - expected) < 1e-9)
+            // The line drawn with it is that wide across.
+            let stroke = Self.line(from: CGPoint(x: 0, y: 0), to: CGPoint(x: 100, y: 0), force: force, kind: tool.kind, width: tool.width)
+            let height = Double(InkOutline.path(for: stroke).boundingRect.height)
+            #expect(abs(height - expected) < 0.01, "\(tool.kind) at \(String(describing: force))")
+        }
+    }
+
     @Test("The outline covers the stroke's width along it and its round ends, and nothing beyond (I-R-8)", .timeLimit(.minutes(1)))
     func outline() {
         let stroke = Self.line(from: CGPoint(x: 0, y: 0), to: CGPoint(x: 100, y: 0))
