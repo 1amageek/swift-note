@@ -38,7 +38,7 @@ enum NoteSurfaceSpace {
 
 extension EnvironmentValues {
     /// Reports the frame of the content's drag region (T-5).
-    @Entry var noteDragRegionReport: (@MainActor (CGRect?) -> Void)? = nil
+    @Entry var noteDragRegionReport: NoteDragRegionReportAction? = nil
     /// How many taps the content's drag region has had (Stage 3p TP-2).
     @Entry var noteDragRegionTaps: Int = 0
 }

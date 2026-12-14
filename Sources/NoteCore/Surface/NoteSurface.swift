@@ -523,8 +523,8 @@ struct NoteSurface<ID: Hashable & Sendable>: View {
         let state = state
         let isEdited = editing == id
         let startTapCount: Int? = isEdited && state.editingStart?.id == id ? state.editingStart?.count : nil
-        let pressCount: (@MainActor @Sendable () -> Int)? = isEdited ? { @MainActor [state] in state.lastPressCount } : nil
-        let returnKeys: (@MainActor @Sendable () -> Void)? = isEdited ? { @MainActor [state] in state.returnKeys() } : nil
+        let pressCount = isEdited ? NotePressCountAction(owner: ObjectIdentifier(state)) { @MainActor [state] in state.lastPressCount } : nil
+        let returnKeys = isEdited ? NoteReturnKeysAction(owner: ObjectIdentifier(state)) { @MainActor [state] in state.returnKeys() } : nil
         let isVisible = presentation?.isVisible ?? true
         let takesInput = presentation?.takesInput ?? isEdited
         let host = LiveHost(
@@ -551,7 +551,7 @@ struct NoteSurface<ID: Hashable & Sendable>: View {
             .environment(\.notePressCount, pressCount)
             .environment(\.noteReturnKeys, returnKeys)
             .environment(\.noteEndEditing, NoteEndEditingAction { state.endEditing() })
-            .environment(\.noteDragRegionReport, { [regions = state.dragRegions] rect in regions.report(id, rect) })
+            .environment(\.noteDragRegionReport, NoteDragRegionReportAction(owner: ObjectIdentifier(state.dragRegions), id: id) { [regions = state.dragRegions] rect in regions.report(id, rect) })
             .environment(\.noteDragRegionTaps, state.dragRegions.taps[id] ?? 0)
             .environment(\.noteViewportZoom, viewport.zoom)
             // Native views render at the zoomed resolution; posters stay at the display's.

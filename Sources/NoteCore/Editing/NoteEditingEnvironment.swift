@@ -31,11 +31,11 @@ extension EnvironmentValues {
 
     /// The system's click or tap count of the latest press on the note, including presses on
     /// the edited content's own view (Stage 3o TT-2); nil outside an edited content.
-    @Entry var notePressCount: (@MainActor @Sendable () -> Int)? = nil
+    @Entry var notePressCount: NotePressCountAction? = nil
 
     /// Gives the keys back to the note while the content stays edited, when its text input
     /// went away (Stage 3o TT-6); nil outside an edited content.
-    @Entry var noteReturnKeys: (@MainActor @Sendable () -> Void)? = nil
+    @Entry var noteReturnKeys: NoteReturnKeysAction? = nil
 
     /// Ends the note's editing; nil outside an edited content.
     @Entry public var noteEndEditing: NoteEndEditingAction? = nil
