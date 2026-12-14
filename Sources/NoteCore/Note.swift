@@ -141,6 +141,24 @@ public struct Note<ID: Hashable & Sendable, Contents: NoteContent>: View where C
         var loading = Set<ID>()
         for source in sources { source.collectLoading(into: &loading) }
 
+        let surface = NoteSurface(
+            sources: sources,
+            index: index,
+            indexRevision: index.revision,
+            residency: residency,
+            state: state,
+            configuration: configuration,
+            connectors: connectorIndex,
+            connectionRule: connectionRule,
+            decoration: usesStandardDecoration ? Self.standardDecoration(configuration) : decoration,
+            accessory: accessory,
+            layers: layers,
+            drop: drop,
+            connectorAccessory: connectorAccessory,
+            overlays: overlays,
+            affordances: affordances ?? { AnyView(NoteStandardAffordances($0)) }
+        )
+
         return SurfaceInputHost(
             onPan: { delta in state.pan(by: delta) },
             onZoom: { factor, anchor in state.zoom(by: factor, anchor: anchor, limits: limits) },
@@ -170,23 +188,7 @@ public struct Note<ID: Hashable & Sendable, Contents: NoteContent>: View where C
             },
             claimChanged: { claimed in state.setInputClaimed(claimed) },
             viewportGestureChanged: { active in state.setViewportGesture(active) },
-            content: NoteSurface(
-                sources: sources,
-                index: index,
-                indexRevision: index.revision,
-                residency: residency,
-                state: state,
-                configuration: configuration,
-                connectors: connectorIndex,
-                connectionRule: connectionRule,
-                decoration: usesStandardDecoration ? Self.standardDecoration(configuration) : decoration,
-                accessory: accessory,
-                layers: layers,
-                drop: drop,
-                connectorAccessory: connectorAccessory,
-                overlays: overlays,
-                affordances: affordances ?? { AnyView(NoteStandardAffordances($0)) }
-            )
+            content: surface
         )
         .onChange(of: loading, initial: true) { _, loading in
             state.live.setLoading(Set(loading.map(AnyHashable.init)))
@@ -223,6 +225,13 @@ public struct Note<ID: Hashable & Sendable, Contents: NoteContent>: View where C
         }
         .onDisappear {
             state.shutdown()
+        }
+        // Stage 3s: a drag layer above draws this note's moves. Published here, outside the
+        // hosted surface, so it reaches the app's views.
+        .anchorPreference(key: DragLiftPreference.self, value: .bounds) { anchor in
+            [DragLiftSource(owner: ObjectIdentifier(state), revision: index.revision, anchor: anchor) { size in
+                AnyView(DragLiftView(surface: surface, size: size))
+            }]
         }
     }
 

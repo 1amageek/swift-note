@@ -2521,3 +2521,98 @@ TT-7's "The ring marks the active cell" (TN-5).
 | TN-1, TN-4, TN-5 | `NoteTableUIIntegrationTests.clickSelectsNothing`: a click enters a header-less table with the clicked cell active, `selection` and `selectionKind` nil, no Merge, no ring (pixels); a second click selects the cell and rings it; the corner selects the table with the active cell kept. Red before the change (the first click selected the cell and drew its ring). `tapEditsTable` asserts nil after the click |
 | TN-5 (whole table) | `NoteStandardTableEditing.showsRing`: false for nil and `.table`, true for a cell, range, row and column (`cacheDisplay` draws the corner-selected state black, so no pixels); Auteur's table card captured with `screencapture -l` after a click (no ring), a second click (the ring) and the corner (the tint, no ring) |
 | TN-2, TN-3 | `doubleClickFromUnedited`, `standardClickSelects`, `standardStructure`, `customSelection`, `appFocusCollapsesSelection` unchanged and passing; the table suites (56 tests, 8 suites) pass on macOS |
+
+---
+
+# NoteCore — Stage 3s Contract (A Drag Above the App's Views)
+
+Status: implemented (2026-12-15). Package requirement R-LAYER-4. The app puts
+its own views over a note (Auteur: a Timeline bar the person drags cards onto, a dock of
+Canvases); a card dragged over them went under them, because everything the note draws is
+inside its view and its surface is hosted in a view of its own (`SurfaceInputHost`), so no
+order inside the note can put a content above a view outside it.
+
+## Public contract (additions)
+
+```swift
+extension View {
+    /// Draws, above this view, the contents being dragged in the notes inside it.
+    public func noteDragLayer() -> some View
+}
+```
+
+The app applies it to the view that holds the note and the views a drag must go over; the drag
+is drawn above all of them, inside the note's frame. Nothing else changes: the app's views take
+the drag's drops and hover as before.
+
+## Rules
+
+- DL-1 What is lifted: the contents of a move (`.drag`, the person's or the app's through
+  `NoteMoveController`), drawn at the pointer. Not lifted: contents on their way (MD-2), a
+  resize, connectors (they stay under the app's views as they are under the contents, Z-1),
+  and contents drawn by their live view at the time (L-2: a playing or edited content stays
+  with its row, which is not moved between views). A move holding a content declared behind
+  the connectors is not lifted (Z-3 draws connectors between its parts); it is drawn by the
+  Canvas as before.
+- DL-2 One drawer: a lifted content is never missing, and is drawn once once the layer shows
+  its move. The Canvas leaves a move's contents to the layer only after the layer has drawn
+  that move (it reports the move it shows, `SurfaceState.liftShown`); when the move ends, or
+  the layer goes away, the Canvas draws them again. In the order that guarantees no gap, a
+  pass may draw a content twice where the layer first shows it; none did in a real window.
+  A note outside any layer, or a layer no note's drag reaches, changes nothing. Adding or
+  removing the modifier changes the view's type, so SwiftUI makes the note again and its move
+  ends (Stage 3f D-2).
+- DL-3 The same drawing: the layer draws the lifted contents through the same chunk symbols,
+  chunk context (selection, fit, ports, slots, live posters) and renderer as the Canvas, at
+  the note's zoom, clipped to the note's frame. At the move's start (no travel) a lifted
+  content shows the pixels it showed at rest; while it travels, its position is the Canvas's
+  to within half a device pixel.
+- DL-4 Cost: the layer builds its drawing when a move begins, when the viewport moves or the
+  app's data changes during it, or when a lifted content's live presentation changes; a move
+  frame changes only the layer's position. A move frame evaluates no content body (P2) and adds no rendering of the
+  lifted contents. With no move, the layer reads no viewport, so a pan does not update it.
+- DL-5 Input: the layer takes no press, hover or drop.
+- DL-6 Nesting: the innermost layer takes the notes inside it; an outer layer does not draw
+  them again.
+
+## Design
+
+| Part | Owner | Lifetime |
+|---|---|---|
+| `NoteDragLayer` (the modifier): reads the notes' lift sources and draws one `DragLiftView` per note above its content | `DragLayer/` | the app's view |
+| `DragLiftSource`: the note's anchor and a builder of its lift view, published by `Note` (outside the hosted surface, so it reaches the app's tree); equal for the same note and app data, so a move frame does not change it | `DragLayer/` | value per `Note` pass |
+| `DragLiftView`: reads the move from `SurfaceState`; places one `DragLiftCanvas` at the move's position | `DragLayer/` | while the note is inside a layer |
+| `DragLiftCanvas`: one Canvas the size of the lifted contents at the zoom, drawing their symbol with `NoteRenderer`; `Equatable`, so a move frame skips it | `DragLayer/` | one per move (and zoom) |
+| `SurfaceState.liftShown`: the move the layer shows (DL-2) | `Surface/` | per note |
+| The lift plan (which contents, their start frames, the key of the move): one function used by both the surface and the layer, so they cannot disagree | `Surface/` | value per pass |
+
+Per move frame: `NoteSurface` runs as before (P2), without the lifted symbol; `DragLiftView`
+reads the translation and the viewport and changes one offset. The offset is rounded to the
+device pixel grid from the content's position at the start (DL-3).
+
+Not modelled in TLA+: DL-2 is one condition on two values the views read (the move's key and
+the key the layer reports), checked in a real window at the begin, every frame, the end, a
+cancel and the layer's removal.
+
+## Verification plan
+
+| Rule | Evidence |
+|---|---|
+| DL-1, DL-2, DL-5 | Window tests: a card dragged under an app view is seen above it with a layer and under it without; a translucent card is never drawn twice (its colour over white) nor missing at begin, frames, end, cancel and the layer's removal; a press on the app view still reaches it |
+| DL-3 | Window test: at the move's start the pixels of the card equal its pixels at rest at zoom 0.5, 1 and 2 |
+| DL-4 | `NoteCoreBenchmark/drags` with and without a layer at 20k dense: p95 within 8.3 ms, no content body per frame; the lift canvas renders once per move |
+| DL-6 | Window test with two nested layers |
+
+## Stage 3s verification (2026-12-15)
+
+| Rule | Evidence |
+|---|---|
+| DL-1 | `NoteDragLayerTests.aboveTheBar`: a card moved over an app bar is blue over the bar with a layer and yellow without one; the bar shows where the card is not; the drop is one edit and the card is under the bar at rest. `pointerDrag`: the same for the person's drag with synthesized mouse events |
+| DL-2 | `onceAndNeverMissing`: a card at half opacity read every pass at the begin, 10 frames, the end, a cancel and the layer's removal: never white, and drawn once after each settles; passes drawn twice: 0 |
+| DL-3 | `samePixels`: the card's device pixels at rest and lifted at the start are equal at zoom 0.5, 1, 2 and at offset (10.25, 10.75), the card under the bar so the layer is the one drawing |
+| DL-4 | `cost` (debug counters): 30 move frames evaluate and draw the lift canvas 0 times; a pan with no move does not touch it. `NoteCoreBenchmark/drags`, 20k dense, release, three runs alternating with the code before the change on the same machine (another process used several cores, so times varied about 2x between runs): no content body per frame with or without a layer; medians 3.4 to 5.6 ms with a layer against 4.0 to 8.4 ms without one and 6.7 to 8.4 ms before; p95 4.4 to 9.7 ms with a layer against 4.9 to 11.9 ms without one and 8.6 to 13.6 ms before. The 8.3 ms budget held in the quiet runs only, before and after alike |
+| DL-5 | `pressGoesThrough`: a click on the bar under a lifted card reaches the bar |
+| DL-6 | `nested`: two nested layers draw a half-opaque card once |
+| Other suites | `swift test`: 376 NoteCore tests, one failure, `LiveNodeIntegrationTests` L-3/L-4 at line 218, which fails the same way on the code before this stage |
+| iOS | built through Auteur for the iPad simulator; not run on a device |
+

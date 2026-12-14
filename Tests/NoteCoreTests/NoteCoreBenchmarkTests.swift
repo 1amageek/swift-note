@@ -56,6 +56,16 @@ extension WindowHostedTests {
             for objects in [false, true] { await Self.runTyping(count: 5_000, keystrokes: 400, objects: objects) }
         }
 
+        @Test("P2 drags at 20k dense contents: one card and a 20-card selection", .timeLimit(.minutes(10)))
+        func drags() async {
+            for layer in [false, true] {
+                for (label, count) in [("1 card", 1), ("20 cards", 20)] {
+                    print("NoteCoreBenchmark drags, 20k dense, \(label), \(layer ? "with a drag layer over a bar" : "no drag layer")")
+                    await Self.runDrag(count: 20_000, dragged: count, layer: layer)
+                }
+            }
+        }
+
         @Test("contentsPerChunk 16...256 at 20k dense contents", .timeLimit(.minutes(10)))
         func chunks() async {
             for chunk in [16, 32, 64, 128, 256] {
@@ -161,6 +171,34 @@ extension WindowHostedTests {
                     NoteConnectors(model.links, connection: \.connection) { _ in NoteConnectorStyle(route: .curved) }
                 }
                 .noteConfiguration(configuration)
+            }
+        }
+
+        struct DragBoardView: View {
+            @Bindable var model: BoardModel
+            let moves: NoteMoveController<Int>
+            /// A bar over the note's lower part and a drag layer above both (Stage 3s).
+            let layer: Bool
+
+            var body: some View {
+                if layer {
+                    ZStack(alignment: .bottom) {
+                        note
+                        Color.yellow.frame(height: 120)
+                    }
+                    .noteDragLayer()
+                } else {
+                    note
+                }
+            }
+
+            private var note: some View {
+                Note(viewport: $model.viewport) {
+                    NoteContents(model.cards, frame: \.frame) { card in
+                        CardView(card: card)
+                    }
+                }
+                .noteMoveController(moves)
             }
         }
 
@@ -455,6 +493,40 @@ extension WindowHostedTests {
             }
             print("  P4 app moves 1 content: median \(format(move.median)) p95 \(format(move.p95)) max \(format(move.max)) ms, "
                   + "bodies/pass max \(moveBodies.max() ?? 0)")
+            harness.window.close()
+            await harness.spin(0.1)
+        }
+
+        /// P2: the app's move of `dragged` visible cards (one row) along 120 steps of 4 pt, one
+        /// pass per step, the way a pointer drag moves them (Stage 2, Rendering during
+        /// interactions).
+        @MainActor
+        static func runDrag(count: Int, dragged: Int, layer: Bool) async {
+            let model = BoardModel(count: count)
+            let moves = NoteMoveController<Int>()
+            let harness = Harness(DragBoardView(model: model, moves: moves, layer: layer))
+            _ = harness.pass()
+            _ = await harness.drain()
+            let first = harness.visibleCardID(model: model)
+            let ids = Set((first..<min(first + dragged, count)).map { $0 })
+            let origin = model.cards[first].frame.origin
+            BodyCounter.count = 0
+            guard moves.begin(ids, at: origin) else { preconditionFailure("The drag did not begin") }
+            let begin = harness.pass()
+            let beginBodies = BodyCounter.count
+            var drag = Stats()
+            var bodiesPerPass: [Int] = []
+            for step in 1...120 {
+                let before = BodyCounter.count
+                moves.move(to: CGPoint(x: origin.x + CGFloat(step) * 4, y: origin.y + CGFloat(step) * 2))
+                drag.add(harness.pass())
+                bodiesPerPass.append(BodyCounter.count - before)
+            }
+            moves.cancel()
+            let cancel = harness.pass()
+            print("  P2 drag \(ids.count) x120: begin \(format(begin)) ms (\(beginBodies) bodies), "
+                  + "median \(format(drag.median)) p95 \(format(drag.p95)) max \(format(drag.max)) ms, "
+                  + "bodies/pass max \(bodiesPerPass.max() ?? 0), cancel \(format(cancel)) ms")
             harness.window.close()
             await harness.spin(0.1)
         }

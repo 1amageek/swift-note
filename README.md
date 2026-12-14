@@ -162,6 +162,18 @@ Note { ... }
     .noteOverlay(alignment: .bottomTrailing) { /* a minimap */ }
 ```
 
+Views of the app over the note (a bar, a dock) cover what the note draws, also a content
+being dragged. To drag contents over them, put the drag layer on the view that holds the
+note and those views; it takes no input:
+
+```swift
+ZStack(alignment: .bottom) {
+    Note { /* ... */ }
+    TimelineBar()
+}
+.noteDragLayer()    // dragged contents are drawn above the bar
+```
+
 NoteCore hit-tests no affordance itself: what the affordance layer does not offer, the
 user cannot do. The actions still apply the content's rule, lock, rotation, snapping and
 read-only mode, and each gesture ends in one edit.

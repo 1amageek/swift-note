@@ -27,6 +27,9 @@ final class SurfaceState<ID: Hashable & Sendable> {
     let slots = SlotRegistry<ID>()
     /// Live contents (LiveNode).
     let live = LiveCoordinator()
+    /// The move the drag layer shows (Stage 3s DL-2): while it is the current move's, the
+    /// Canvas leaves its contents to the layer.
+    private(set) var liftShown: DragLiftKey<ID>?
     /// Drag regions declared by content views (Stage 3d T-5).
     let dragRegions = DragRegionRegistry<ID>()
     /// True from a pan or zoom event until the interaction latch ends.
@@ -698,6 +701,16 @@ final class SurfaceState<ID: Hashable & Sendable> {
     }
 
     /// Cancels pending work and any active interaction. Called when the surface disappears.
+    /// The drag layer drew the move `key` (Stage 3s DL-2).
+    func showLift(_ key: DragLiftKey<ID>) {
+        if liftShown != key { liftShown = key }
+    }
+
+    /// The drag layer no longer draws the move `key`: the Canvas draws it again.
+    func hideLift(_ key: DragLiftKey<ID>) {
+        if liftShown == key { liftShown = nil }
+    }
+
     func shutdown() {
         stopViewportAnimation()
         stopFrameMotion()

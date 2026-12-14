@@ -126,13 +126,17 @@ struct NoteSurface<ID: Hashable & Sendable>: View {
         let live = liveState(editing: editing, overrides: overrides, frames: frames, positionByID: positionByID, offsets: offsets,
                              resident: residency.resident, visibleWorld: visibleWorld, zoom: viewport.zoom)
 
+        // Stage 3s DL-2: a move the drag layer shows is drawn there, not here.
+        let liftPlan = DragLiftPlan.of(machine.mode, index: index) { live.overlayOwned.contains($0) }
+        let lifted: Set<ID> = liftPlan.flatMap { state.liftShown == $0.key ? $0.ids : nil } ?? []
         // Contents being dragged or resized are drawn by the interaction layer only; the
         // edited content and contents the overlay shows are drawn by their live views only.
+        let drawnOperation = Self.interactionLayout(Self.interactionLayout(machine.mode, index: index), excluding: lifted)
         let operation = motion.isEmpty
-            ? Self.interactionLayout(machine.mode, index: index)
+            ? drawnOperation
             : Self.combined(
                 motion: Self.interactionLayout(Self.motionLayout(motion, index: index, near: enterRect), excluding: dragged ?? []),
-                operation: Self.interactionLayout(machine.mode, index: index)
+                operation: drawnOperation
             )
         var interaction = Self.interactionLayout(operation, excluding: live.overlayOwned)
         if let layout = interaction, index.hasRotation {
@@ -140,7 +144,7 @@ struct NoteSurface<ID: Hashable & Sendable>: View {
             let bounds = layout.entries.reduce(CGRect.null) { $0.union(RotatedFrame($1.frame, angle: angle($1.id)).bounds) }
             interaction = InteractionLayout(entries: layout.entries, bounds: bounds, translation: layout.translation)
         }
-        var hidden = Set(interaction?.entries.map(\.id) ?? []).union(live.overlayOwned)
+        var hidden = Set(interaction?.entries.map(\.id) ?? []).union(live.overlayOwned).union(lifted)
         if let editing, positionByID[editing] != nil {
             hidden.insert(editing)
         }
@@ -262,16 +266,7 @@ struct NoteSurface<ID: Hashable & Sendable>: View {
         let pumpKey: PumpKey? = residency.pendingCount > 0 ? PumpKey(generation: residency.generation) : nil
         let sources = sources
         let state = state
-        let ports = state.ports
-        let chunkContext = ChunkContext<ID>(
-            indexRevision: indexRevision,
-            reportFit: { id, size in state.reportFit(id: id, size: size) },
-            declarePorts: { id, list, size in ports.declare(id, ports: list, size: size) },
-            declareSlots: { id, list, size in state.declareSlots(id, slots: list, size: size) },
-            fitOwner: ObjectIdentifier(state),
-            selection: state.selectionMirror,
-            live: state.live
-        )
+        let chunkContext = chunkContext()
         // An interaction layer may hold contents of several collections: one typed
         // chunk per collection, stacked in data order.
         var interactionSymbols: [(tag: Int, groups: [(source: Int, entries: [ChunkEntry<ID>])])] = []
@@ -481,13 +476,11 @@ struct NoteSurface<ID: Hashable & Sendable>: View {
             let input = source.takesLiveInput(at: offsets[position])
             let isEdited = editing == id
             let frame = overrides[id] ?? frames[position]
-            let size = frame.size
-            // Only a content in the visible region asks for a sharper poster (L-7).
-            let shown = frame.intersects(visibleWorld) ? minimumScale : nil
-            let presentation = live.presentation(
-                for: key, size: size, editing: isEdited, keep: kept, input: input, panning: panning, minimumScale: shown
+            let presentation = livePresentation(
+                of: key, frame: frame, editing: isEdited, kept: kept, input: input, panning: panning,
+                visibleWorld: visibleWorld, minimumScale: minimumScale
             )
-            if shown != nil, !LiveCoordinator.isSharp(live.poster(for: key, size: size), minimumScale: minimumScale) {
+            if frame.intersects(visibleWorld), !LiveCoordinator.isSharp(live.poster(for: key, size: frame.size), minimumScale: minimumScale) {
                 result.unsharp.insert(id)
             }
             result.presentations[id] = presentation
@@ -507,6 +500,91 @@ struct NoteSurface<ID: Hashable & Sendable>: View {
         }
         result.rows.sort { (positionByID[$0] ?? 0) < (positionByID[$1] ?? 0) }
         return result
+    }
+
+    /// Who draws a registered content at `frame` this pass (L-2). Only a content in the visible
+    /// region asks for a sharper poster (L-7).
+    private func livePresentation(
+        of key: AnyHashable, frame: CGRect, editing: Bool, kept: Bool, input: Bool, panning: Bool,
+        visibleWorld: CGRect, minimumScale: CGFloat
+    ) -> LivePresentation {
+        state.live.presentation(
+            for: key, size: frame.size, editing: editing, keep: kept, input: input, panning: panning,
+            minimumScale: frame.intersects(visibleWorld) ? minimumScale : nil
+        )
+    }
+
+    /// What every chunk view needs besides its entries, for this note's state.
+    func chunkContext() -> ChunkContext<ID> {
+        let state = state
+        let ports = state.ports
+        return ChunkContext<ID>(
+            indexRevision: indexRevision,
+            reportFit: { id, size in state.reportFit(id: id, size: size) },
+            declarePorts: { id, list, size in ports.declare(id, ports: list, size: size) },
+            declareSlots: { id, list, size in state.declareSlots(id, slots: list, size: size) },
+            fitOwner: ObjectIdentifier(state),
+            selection: state.selectionMirror,
+            live: state.live
+        )
+    }
+
+    // MARK: - Drag layer (Stage 3s)
+
+    /// The move the drag layer draws now, decided as this pass decides it: the same plan,
+    /// with the same contents left to their live views (DL-1, DL-2). `size` is the note's.
+    func dragLiftPlan(size: CGSize, displayScale: CGFloat) -> DragLiftPlan<ID>? {
+        let machine = state.machine
+        guard case .drag(let drag) = machine.mode else { return nil }
+        let viewport = state.viewport
+        let visibleWorld = viewport.screenToWorld(CGRect(origin: .zero, size: size))
+        let minimumScale = LiveCoordinator.minimumPosterScale(displayScale: displayScale, zoom: viewport.zoom)
+        let editing = state.editing
+        var drawnByLiveView: Set<ID> = []
+        for entry in drag.start {
+            let key = AnyHashable(entry.id)
+            guard state.live.registrations[key] != nil, let position = index.positionByID[entry.id] else { continue }
+            let source = sources[index.sourceIndices[position]]
+            let offset = index.dataOffsets[position]
+            let presentation = livePresentation(
+                of: key, frame: machine.overrides[entry.id] ?? index.frames[position], editing: editing == entry.id,
+                kept: source.isKeptLive(at: offset), input: source.takesLiveInput(at: offset),
+                panning: state.isViewportMoving, visibleWorld: visibleWorld, minimumScale: minimumScale
+            )
+            if presentation.owner == .overlay { drawnByLiveView.insert(entry.id) }
+        }
+        return DragLiftPlan.of(machine.mode, index: index) { drawnByLiveView.contains($0) }
+    }
+
+    /// The symbol of a move's lifted contents, laid out at their frames at the press relative
+    /// to the plan's bounds: one typed chunk per collection, in data order, as the interaction
+    /// layer's.
+    func dragLiftSymbol(_ plan: DragLiftPlan<ID>) -> AnyView {
+        let context = chunkContext()
+        var groups: [(source: Int, entries: [ChunkEntry<ID>])] = []
+        for entry in plan.entries {
+            guard let position = index.positionByID[entry.id] else { continue }
+            let item = ChunkEntry(
+                id: entry.id, dataOffset: index.dataOffsets[position],
+                frame: entry.frame.offsetBy(dx: -plan.bounds.minX, dy: -plan.bounds.minY),
+                rotation: index.rotation(position)
+            )
+            if let last = groups.indices.last, groups[last].source == index.sourceIndices[position] {
+                groups[last].entries.append(item)
+            } else {
+                groups.append((index.sourceIndices[position], [item]))
+            }
+        }
+        let sources = sources
+        let size = plan.bounds.size
+        return AnyView(
+            ZStack(alignment: .topLeading) {
+                ForEach(groups.indices, id: \.self) { group in
+                    sources[groups[group].source].chunk(groups[group].entries, size: size, context: context)
+                }
+            }
+            .frame(width: size.width, height: size.height, alignment: .topLeading)
+        )
     }
 
     /// A content's real view above the Canvas, laid out at its world size and

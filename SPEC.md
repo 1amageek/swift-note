@@ -160,6 +160,7 @@ Priority: **M** must, **S** should, **C** could.
 | R-LAYER-1 | Apps can add world-aligned layers below or above contents that pan and zoom with the surface (e.g. ink, feedback strokes) without redoing viewport math. | M |
 | R-LAYER-2 | Screen-fixed overlays receive unconsumed scroll and pan events through to the surface. | M |
 | R-LAYER-3 | Ink shares the surface's world coordinates and viewport transform with contents; drawing is blocked inside contents that take Pencil input. Proposed (2026-11-28): a separate `Ink` module on UIKit input without PencilKit (Sources/NoteInk/SPEC.md). | M |
+| R-LAYER-4 | Contents the user drags can be drawn above the app's own views over the note (a bar, a dock), at a height the app chooses, without changing how they look or what a drag frame costs (NoteCore Stage 3s). | S |
 
 ### 5.10 Input and events
 
