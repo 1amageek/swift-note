@@ -10,21 +10,29 @@ extension View {
     /// edited content), contents declared behind the connectors, and connectors stay in the
     /// note. The innermost layer takes the notes inside it.
     public func noteDragLayer() -> some View {
-        modifier(NoteDragLayer())
+        modifier(NoteDragLayer(style: PlainNoteDragLiftStyle()))
+    }
+
+    /// The same, showing the dragged contents through `style` (Stage 3s DL-7): the app
+    /// decides how they look while they move, for example smaller over one of its views.
+    public func noteDragLayer<Style: NoteDragLiftStyle>(_ style: Style) -> some View {
+        modifier(NoteDragLayer(style: style))
     }
 }
 
 /// The drag layer (Stage 3s): one lift view per note inside, above the content.
-struct NoteDragLayer: ViewModifier {
+struct NoteDragLayer<Style: NoteDragLiftStyle>: ViewModifier {
+    let style: Style
 
     func body(content: Content) -> some View {
-        content
+        let style = AnyNoteDragLiftStyle(style)
+        return content
             .overlayPreferenceValue(DragLiftPreference.self) { sources in
                 GeometryReader { proxy in
                     ZStack(alignment: .topLeading) {
                         ForEach(sources, id: \.owner) { source in
                             let frame = proxy[source.anchor]
-                            source.makeView(frame.size)
+                            source.makeView(frame.size, style)
                                 .frame(width: frame.width, height: frame.height, alignment: .topLeading)
                                 .clipped()
                                 .offset(x: frame.minX, y: frame.minY)

@@ -2538,6 +2538,24 @@ order inside the note can put a content above a view outside it.
 extension View {
     /// Draws, above this view, the contents being dragged in the notes inside it.
     public func noteDragLayer() -> some View
+    /// The same, showing the dragged contents through the app's style (DL-7).
+    public func noteDragLayer<Style: NoteDragLiftStyle>(_ style: Style) -> some View
+}
+
+/// How a drag layer shows the contents it lifts, chosen by the app as a button style is.
+@MainActor public protocol NoteDragLiftStyle {
+    associatedtype Body: View
+    typealias Configuration = NoteDragLiftConfiguration
+    @ViewBuilder func makeBody(configuration: Configuration) -> Body
+}
+
+public struct NoteDragLiftConfiguration {
+    public struct Content: View { /* the lifted contents as the note draws them */ }
+    public let content: Content
+    /// Their size on screen at the note's zoom, unscaled.
+    public let size: CGSize
+    /// Where they were pressed, in `content`'s frame.
+    public let anchor: UnitPoint
 }
 ```
 
@@ -2574,6 +2592,18 @@ the drag's drops and hover as before.
 - DL-5 Input: the layer takes no press, hover or drop.
 - DL-6 Nesting: the innermost layer takes the notes inside it; an outer layer does not draw
   them again.
+- DL-7 The app's look (added 2026-12-15): how the lifted contents look while they move is
+  the app's, through a `NoteDragLiftStyle` given to the layer; the note keeps nothing of it.
+  The note gives the style the contents as it draws them, their size on screen and the point
+  they were pressed at, and places the style's body centred on the contents, moving it with
+  the drag outside the body: an animation in the body animates what the body changes, never
+  the position. Without a style the contents are shown as drawn (DL-3). The body is evaluated
+  when the style's value changes and on each move frame; the drawing it is given is not built
+  or drawn again for either (DL-4), so a style that only transforms it (scale, opacity,
+  shadow) costs no drawing. An app that reads the style's value in the body that declares the
+  note declares the note again when it changes, which rebuilds the drawing once (DL-4, the
+  app's data); reading it outside that body avoids it. Contents not lifted (DL-1) are not
+  shown through the style.
 
 ## Design
 
@@ -2581,7 +2611,7 @@ the drag's drops and hover as before.
 |---|---|---|
 | `NoteDragLayer` (the modifier): reads the notes' lift sources and draws one `DragLiftView` per note above its content | `DragLayer/` | the app's view |
 | `DragLiftSource`: the note's anchor and a builder of its lift view, published by `Note` (outside the hosted surface, so it reaches the app's tree); equal for the same note and app data, so a move frame does not change it | `DragLayer/` | value per `Note` pass |
-| `DragLiftView`: reads the move from `SurfaceState`; places one `DragLiftCanvas` at the move's position | `DragLayer/` | while the note is inside a layer |
+| `DragLiftView`: reads the move from `SurfaceState`; places one `DragLiftCanvas`, shown through the app's style (DL-7, given by the layer), at the move's position | `DragLayer/` | while the note is inside a layer |
 | `DragLiftCanvas`: one Canvas the size of the lifted contents at the zoom, drawing their symbol with `NoteRenderer`; `Equatable`, so a move frame skips it | `DragLayer/` | one per move (and zoom) |
 | `SurfaceState.liftShown`: the move the layer shows (DL-2) | `Surface/` | per note |
 | The lift plan (which contents, their start frames, the key of the move): one function used by both the surface and the layer, so they cannot disagree | `Surface/` | value per pass |
@@ -2610,9 +2640,10 @@ cancel and the layer's removal.
 | DL-1 | `NoteDragLayerTests.aboveTheBar`: a card moved over an app bar is blue over the bar with a layer and yellow without one; the bar shows where the card is not; the drop is one edit and the card is under the bar at rest. `pointerDrag`: the same for the person's drag with synthesized mouse events |
 | DL-2 | `onceAndNeverMissing`: a card at half opacity read every pass at the begin, 10 frames, the end, a cancel and the layer's removal: never white, and drawn once after each settles; passes drawn twice: 0 |
 | DL-3 | `samePixels`: the card's device pixels at rest and lifted at the start are equal at zoom 0.5, 1, 2 and at offset (10.25, 10.75), the card under the bar so the layer is the one drawing |
-| DL-4 | `cost` (debug counters): 30 move frames evaluate and draw the lift canvas 0 times; a pan with no move does not touch it. `NoteCoreBenchmark/drags`, 20k dense, release, three runs alternating with the code before the change on the same machine (another process used several cores, so times varied about 2x between runs): no content body per frame with or without a layer; medians 3.4 to 5.6 ms with a layer against 4.0 to 8.4 ms without one and 6.7 to 8.4 ms before; p95 4.4 to 9.7 ms with a layer against 4.9 to 11.9 ms without one and 8.6 to 13.6 ms before. The 8.3 ms budget held in the quiet runs only, before and after alike |
+| DL-4 | `cost` (debug counters): 30 move frames evaluate and draw the lift canvas 0 times; a pan with no move does not touch it. `NoteCoreBenchmark/drags`, 20k dense, release, three runs alternating with the code before the change on the same machine (another process used several cores, so times varied about 2x between runs): no content body per frame with or without a layer; medians 3.4 to 5.6 ms with a layer against 4.0 to 8.4 ms without one and 6.7 to 8.4 ms before; p95 4.4 to 9.7 ms with a layer against 4.9 to 11.9 ms without one and 8.6 to 13.6 ms before. The 8.3 ms budget held in the quiet runs only, before and after alike. After DL-7 (the plain style in the path), two runs: p95 3.8 to 4.8 ms with a layer, 4.9 to 6.2 ms without, no content body per frame |
 | DL-5 | `pressGoesThrough`: a click on the bar under a lifted card reaches the bar |
 | DL-6 | `nested`: two nested layers draw a half-opaque card once |
+| DL-7 | `style`: an app style scaling by 0.25 about the press point shows the card around the pointer, pressed at its centre and near its corner, the bar showing where it was, and back at scale 1. `cost`: 10 changes of the style's value read outside the note's body, with move frames, evaluate and draw the lift canvas 0 times; read in the note's body, each change rebuilt it once |
 | Other suites | `swift test`: 376 NoteCore tests, one failure, `LiveNodeIntegrationTests` L-3/L-4 at line 218, which fails the same way on the code before this stage |
 | iOS | built through Auteur for the iPad simulator; not run on a device |
 

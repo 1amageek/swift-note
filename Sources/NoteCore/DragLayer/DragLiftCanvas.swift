@@ -59,6 +59,15 @@ struct DragLiftCanvas<ID: Hashable & Sendable>: View, Equatable {
             symbol().tag(NoteRenderer.interactionTag)
         }
         .frame(
+            width: Self.size(bounds: bounds, zoom: zoom, fraction: fraction).width,
+            height: Self.size(bounds: bounds, zoom: zoom, fraction: fraction).height
+        )
+    }
+
+    /// The canvas's size: the bounds at the zoom from `fraction`, to the next whole point, and
+    /// one more for antialiasing.
+    nonisolated static func size(bounds: CGRect, zoom: CGFloat, fraction: CGPoint) -> CGSize {
+        CGSize(
             width: (bounds.width * zoom + fraction.x).rounded(.up) + 1,
             height: (bounds.height * zoom + fraction.y).rounded(.up) + 1
         )

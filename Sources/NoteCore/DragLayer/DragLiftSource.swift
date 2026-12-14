@@ -9,8 +9,8 @@ struct DragLiftSource: Equatable {
     let owner: ObjectIdentifier
     let revision: Int
     let anchor: Anchor<CGRect>
-    /// The lift view of the note, at the note's size.
-    let makeView: @MainActor (CGSize) -> AnyView
+    /// The lift view of the note, at the note's size, showing the contents through the style.
+    let makeView: @MainActor (CGSize, AnyNoteDragLiftStyle) -> AnyView
 
     static func == (lhs: DragLiftSource, rhs: DragLiftSource) -> Bool {
         lhs.owner == rhs.owner && lhs.revision == rhs.revision && lhs.anchor == rhs.anchor

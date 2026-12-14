@@ -14,7 +14,7 @@ extension WindowHostedTests {
         struct Item: Identifiable { let id: String; var frame: CGRect }
 
         /// How the layer is placed around the note and the app's bar.
-        enum Layers { case none, one, nested }
+        enum Layers { case none, one, nested, styled }
 
         @MainActor @Observable
         final class Board {
@@ -24,6 +24,8 @@ extension WindowHostedTests {
             var opacity: Double
             /// Text and an edge in the card, so a blurred drawing differs.
             var detailed = false
+            /// The scale the app's style shows the drag at (`Layers.styled`).
+            var styleScale: CGFloat = 1
             /// Taps the app's bar received.
             var barTaps = 0
             @ObservationIgnored let moves = NoteMoveController<String>()
@@ -31,6 +33,15 @@ extension WindowHostedTests {
                 self.layers = layers
                 self.opacity = opacity
                 items = [Item(id: "a", frame: frame)]
+            }
+        }
+
+        /// An app's style: the contents scaled about the press point, without animation.
+        struct Scaled: NoteDragLiftStyle {
+            let scale: CGFloat
+
+            func makeBody(configuration: Configuration) -> some View {
+                configuration.content.scaleEffect(scale, anchor: configuration.anchor)
             }
         }
 
@@ -44,13 +55,21 @@ extension WindowHostedTests {
 
             var body: some View {
                 switch board.layers {
-                case .none: scene
-                case .one: scene.noteDragLayer()
-                case .nested: scene.noteDragLayer().noteDragLayer()
+                case .none: Scene(board: board)
+                case .one: Scene(board: board).noteDragLayer()
+                case .nested: Scene(board: board).noteDragLayer().noteDragLayer()
+                // The style's value is read here, not in the scene: the note is not declared
+                // again when it changes.
+                case .styled: Scene(board: board).noteDragLayer(Scaled(scale: board.styleScale))
                 }
             }
+        }
 
-            private var scene: some View {
+        /// The note and the app's bar.
+        struct Scene: View {
+            @Bindable var board: Board
+
+            var body: some View {
                 ZStack(alignment: .topLeading) {
                     Note(viewport: $board.viewport) {
                         NoteContents(board.items, frame: \.frame) { _ in
@@ -59,10 +78,10 @@ extension WindowHostedTests {
                                     .font(.system(size: 13))
                                     .foregroundStyle(.white)
                                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-                                    .background(Self.blue)
+                                    .background(BoardView.blue)
                                     .border(Color.black, width: 1)
                             } else {
-                                Self.blue.opacity(board.opacity).frame(maxWidth: .infinity, maxHeight: .infinity)
+                                BoardView.blue.opacity(board.opacity).frame(maxWidth: .infinity, maxHeight: .infinity)
                             }
                         }
                     }
@@ -75,7 +94,7 @@ extension WindowHostedTests {
                             board.items[index].frame = change.after
                         }
                     }
-                    Self.yellow
+                    BoardView.yellow
                         .frame(width: NoteDragLayerTests.bar.width, height: NoteDragLayerTests.bar.height)
                         .contentShape(Rectangle())
                         .onTapGesture { board.barTaps += 1 }
@@ -224,12 +243,66 @@ extension WindowHostedTests {
             #expect(DragLayerTesting.canvasRenders.load(ordering: .relaxed) == renders, "no drawing per frame")
             #expect(board.moves.cancel())
             Base.settle(window)
+            // A style that only scales the drawing builds and draws it once per move (DL-7).
+            board.layers = .styled
+            Base.settle(window)
+            #expect(board.moves.begin(["a"], at: CGPoint(x: 40, y: 40)))
+            Base.settle(window)
+            let styledBodies = DragLayerTesting.canvasBodies.load(ordering: .relaxed)
+            let styledRenders = DragLayerTesting.canvasRenders.load(ordering: .relaxed)
+            for step in 1...10 {
+                board.styleScale = step.isMultiple(of: 2) ? 1 : 0.4
+                Self.pass(window)
+                board.moves.move(to: CGPoint(x: 40 + CGFloat(step) * 4, y: 40 + CGFloat(step) * 6))
+                Self.pass(window)
+            }
+            Base.settle(window)
+            #expect(DragLayerTesting.canvasBodies.load(ordering: .relaxed) == styledBodies, "no evaluation for the style")
+            #expect(DragLayerTesting.canvasRenders.load(ordering: .relaxed) == styledRenders, "no drawing for the style")
+            #expect(board.moves.cancel())
+            Base.settle(window)
             let idle = (DragLayerTesting.canvasBodies.load(ordering: .relaxed), DragLayerTesting.canvasRenders.load(ordering: .relaxed))
             board.viewport.offset.x -= 30
             Base.settle(window)
             #expect(DragLayerTesting.canvasBodies.load(ordering: .relaxed) == idle.0 && DragLayerTesting.canvasRenders.load(ordering: .relaxed) == idle.1)
         }
         #endif
+
+        @Test("The app's style shows the move: scaled about the press point, which stays under the pointer, and back (DL-7)", .timeLimit(.minutes(1)))
+        func style() throws {
+            for (press, to, inside, outside) in [
+                // Pressed at the card's centre: it shrinks around the pointer.
+                (CGPoint(x: 100, y: 80), CGPoint(x: 100, y: 250), [CGPoint(x: 100, y: 250), CGPoint(x: 112, y: 257)],
+                 [CGPoint(x: 150, y: 250), CGPoint(x: 100, y: 215), CGPoint(x: 100, y: 285)]),
+                // Pressed near its top left corner: the corner side stays at the pointer.
+                (CGPoint(x: 60, y: 60), CGPoint(x: 60, y: 230), [CGPoint(x: 60, y: 230), CGPoint(x: 80, y: 240)],
+                 [CGPoint(x: 100, y: 235), CGPoint(x: 150, y: 280), CGPoint(x: 45, y: 215)]),
+            ] {
+                let board = Board(layers: .styled)
+                let window = Self.makeWindow(board)
+                defer { window.close() }
+                #expect(board.moves.begin(["a"], at: press))
+                board.moves.move(to: to)
+                Base.settle(window)
+                for point in inside + outside {
+                    #expect(Self.isBlue(Self.color(in: window, at: point)), "at scale 1 the card covers \(point)")
+                }
+                board.styleScale = 0.25
+                Base.settle(window)
+                for point in inside {
+                    #expect(Self.isBlue(Self.color(in: window, at: point)), "the small card is at \(point)")
+                }
+                for point in outside {
+                    #expect(Self.isYellow(Self.color(in: window, at: point)), "the bar shows at \(point)")
+                }
+                board.styleScale = 1
+                Base.settle(window)
+                for point in inside + outside {
+                    #expect(Self.isBlue(Self.color(in: window, at: point)), "back at its size at \(point)")
+                }
+                #expect(board.moves.cancel())
+            }
+        }
 
         @Test("Nested layers draw a note's move once (DL-6)", .timeLimit(.minutes(1)))
         func nested() throws {

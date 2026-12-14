@@ -229,8 +229,8 @@ public struct Note<ID: Hashable & Sendable, Contents: NoteContent>: View where C
         // Stage 3s: a drag layer above draws this note's moves. Published here, outside the
         // hosted surface, so it reaches the app's views.
         .anchorPreference(key: DragLiftPreference.self, value: .bounds) { anchor in
-            [DragLiftSource(owner: ObjectIdentifier(state), revision: index.revision, anchor: anchor) { size in
-                AnyView(DragLiftView(surface: surface, size: size))
+            [DragLiftSource(owner: ObjectIdentifier(state), revision: index.revision, anchor: anchor) { size, style in
+                AnyView(DragLiftView(surface: surface, size: size, style: style))
             }]
         }
     }

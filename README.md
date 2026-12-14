@@ -174,6 +174,21 @@ ZStack(alignment: .bottom) {
 .noteDragLayer()    // dragged contents are drawn above the bar
 ```
 
+How they look while they move is the app's, through a style, as for a button:
+
+```swift
+struct SmallOverBar: NoteDragLiftStyle {
+    var isOverBar: Bool
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.content
+            .animation(.snappy) { $0.scaleEffect(isOverBar ? 0.3 : 1, anchor: configuration.anchor) }
+    }
+}
+
+.noteDragLayer(SmallOverBar(isOverBar: isOverBar))
+```
+
 NoteCore hit-tests no affordance itself: what the affordance layer does not offer, the
 user cannot do. The actions still apply the content's rule, lock, rotation, snapping and
 read-only mode, and each gesture ends in one edit.
