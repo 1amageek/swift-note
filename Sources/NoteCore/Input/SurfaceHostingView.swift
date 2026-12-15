@@ -189,14 +189,24 @@ final class SurfaceResponder: NSResponder {
     /// The paste action (Command-V, Edit › Paste) answers only while the note can paste, so
     /// otherwise it goes on up the responder chain and Edit › Paste is disabled (SPEC, Paste).
     /// A plain responder: the menu validates nothing on it, so the item is enabled.
+    ///
+    /// `responds(to:)` is NSObject's and not isolated, while the note's state is the main
+    /// actor's. AppKit asks on the main thread as it routes an action or validates a menu; a
+    /// question from another thread cannot read the note, so these actions are not offered there.
     override func responds(to aSelector: Selector!) -> Bool {
-        if aSelector == #selector(paste(_:)) { return canPaste() }
-        // Copy, cut and duplicate likewise (SPEC, Copy, C-1): a text view being edited is
-        // found first and takes them.
-        if aSelector == #selector(copy(_:)) { return copyActions().canCopy() }
-        if aSelector == #selector(cut(_:)) { return copyActions().canCut() }
-        if aSelector == #selector(duplicate(_:)) { return copyActions().canDuplicate() }
-        return super.responds(to: aSelector)
+        let gated = aSelector == #selector(paste(_:)) || aSelector == #selector(copy(_:))
+            || aSelector == #selector(cut(_:)) || aSelector == #selector(duplicate(_:))
+        guard gated else { return super.responds(to: aSelector) }
+        guard Thread.isMainThread else { return false }
+        return MainActor.assumeIsolated {
+            if aSelector == #selector(paste(_:)) { return canPaste() }
+            // Copy, cut and duplicate likewise (SPEC, Copy, C-1): a text view being edited is
+            // found first and takes them.
+            let actions = copyActions()
+            if aSelector == #selector(copy(_:)) { return actions.canCopy() }
+            if aSelector == #selector(cut(_:)) { return actions.canCut() }
+            return actions.canDuplicate()
+        }
     }
 
     @objc func paste(_ sender: Any?) {
