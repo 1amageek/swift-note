@@ -1244,6 +1244,7 @@ module may use; none mentions ink. API: `NoteLayer` / `NoteLayerContext` /
 | N-LAYER-1 below and above contents; redraw from observed state without rebuilding contents | `NoteExtensionPointTests.layers` (pixels) |
 | N-INPUT-1/2 install, claim cancels a running drag with no edit, blocks presses, release restores, removal uninstalls and drops claims | `NoteExtensionPointTests.claims` (a mutant without the pointer guard fails it) |
 | N-HIT-1 topmost content, takes-Pencil predicate, edited content first | `NoteExtensionPointTests.hitTest` |
+| N-HIT-1 read as the contents are now, after the app's data is reordered, grown or shrunk (the host's readers are replaced on every update) | `NoteExtensionPointTests.hitTestFollowsData` |
 | iOS host (recognizers, overlay view) | build only; iPad runtime with the Ink stage |
 
 # NoteCore — Stage 2l Contract (iOS Two-Finger Pan and Zoom)

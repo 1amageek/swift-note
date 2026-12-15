@@ -182,6 +182,34 @@ extension WindowHostedTests {
             #expect(host.content(at: CGPoint(x: 60, y: 60))?.takesPencil == true, "the edited content takes Pencil")
             #expect(host.viewport == Viewport())
         }
+
+        @Test("The hit test reads the contents as they are now, after the app's data changes: reordered, grown and shrunk (N-HIT-1)", .timeLimit(.minutes(1)))
+        func hitTestFollowsData() {
+            let board = Board(), source = LayerSource(), probe = Probe()
+            let window = Self.makeWindow(board, source: source, probe: probe)
+            defer { window.close() }
+            guard let host = probe.host else {
+                Issue.record("not installed")
+                return
+            }
+            // Reordered: each content's predicate is its own, not that of the element that
+            // stood at its offset before.
+            board.items.reverse()
+            WindowHostedTests.waitUntil(in: window) { false }
+            #expect(host.content(at: CGPoint(x: 60, y: 60))?.id == AnyHashable("card"))
+            #expect(host.content(at: CGPoint(x: 60, y: 60))?.takesPencil == false)
+            #expect(host.content(at: CGPoint(x: 260, y: 60))?.takesPencil == true)
+            // Grown: a content past the first data's end is read, not out of range.
+            board.items.append(Item(id: "later", frame: CGRect(x: 40, y: 200, width: 120, height: 80)))
+            WindowHostedTests.waitUntil(in: window) { false }
+            #expect(host.content(at: CGPoint(x: 60, y: 220))?.id == AnyHashable("later"))
+            #expect(host.content(at: CGPoint(x: 60, y: 220))?.takesPencil == false)
+            // Shrunk back to one.
+            board.items = [Item(id: "widget", frame: CGRect(x: 40, y: 40, width: 120, height: 80))]
+            WindowHostedTests.waitUntil(in: window) { false }
+            #expect(host.content(at: CGPoint(x: 60, y: 60))?.takesPencil == true)
+            #expect(host.content(at: CGPoint(x: 60, y: 220)) == nil)
+        }
     }
 }
 #endif

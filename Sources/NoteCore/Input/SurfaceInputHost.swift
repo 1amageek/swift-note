@@ -89,6 +89,7 @@ struct SurfaceInputHost<Content: View>: NSViewRepresentable {
         hosting.rootView = content
         hosting.setEditing(isEditing)
         hosting.takeKeys(revision: keysRevision)
+        context.coordinator.installer?.host.refresh(viewport: viewport, hitTest: hitTest, claimChanged: claimChanged)
         context.coordinator.installer?.update(inputExtensions)
     }
 
@@ -183,6 +184,7 @@ struct SurfaceInputHost<Content: View>: UIViewRepresentable {
         uiView.hosting.rootView = content
         uiView.setEditing(isEditing)
         uiView.takeKeys(revision: keysRevision)
+        context.coordinator.installer?.host.refresh(viewport: viewport, hitTest: hitTest, claimChanged: claimChanged)
         context.coordinator.installer?.update(inputExtensions)
     }
 

@@ -51,9 +51,11 @@ public final class NoteInputHost {
     public let overlayView: NSView
     #endif
 
-    private let viewportProvider: @MainActor () -> Viewport
-    private let hitTest: @MainActor (CGPoint) -> NoteHit?
-    private let claimChanged: @MainActor (Bool) -> Void
+    // Replaced on every update of the surface (`refresh`): each reads the note's contents as
+    // they are declared now, so an extension holding the host never reads a past declaration.
+    private var viewportProvider: @MainActor () -> Viewport
+    private var hitTest: @MainActor (CGPoint) -> NoteHit?
+    private var claimChanged: @MainActor (Bool) -> Void
     private var claims = 0
 
     #if os(iOS)
@@ -85,6 +87,20 @@ public final class NoteInputHost {
         self.claimChanged = claimChanged
     }
     #endif
+
+    /// Takes the surface's current readers. The hit test reads the contents through the
+    /// declaration it was made with, while the content index it reads positions from always
+    /// holds the latest: a reader kept from an earlier declaration reads another element's
+    /// predicate, or past the end of its data, once the app's data changes (N-HIT-1).
+    func refresh(
+        viewport: @escaping @MainActor () -> Viewport,
+        hitTest: @escaping @MainActor (CGPoint) -> NoteHit?,
+        claimChanged: @escaping @MainActor (Bool) -> Void
+    ) {
+        self.viewportProvider = viewport
+        self.hitTest = hitTest
+        self.claimChanged = claimChanged
+    }
 
     /// The live viewport now (world ↔ screen), also during a pan or zoom.
     public var viewport: Viewport { viewportProvider() }
