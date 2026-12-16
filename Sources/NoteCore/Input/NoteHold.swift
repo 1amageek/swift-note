@@ -1,4 +1,5 @@
 import CoreGraphics
+import Foundation
 
 /// A hold on the note's empty space (SPEC, Holding Empty Space), reported to the app as it
 /// goes: a finger's long press on iOS; on macOS a secondary click or a left click held still.
@@ -19,6 +20,13 @@ public struct NoteHold: Equatable, Sendable {
     public let location: CGPoint
     /// The same point in the world.
     public let worldLocation: CGPoint
+
+    /// How long a press is held still before it is a hold, on iOS and macOS (2026-12-16:
+    /// shorter than UIKit's 0.5 s long press, which felt long for opening a menu).
+    static let duration: TimeInterval = 0.35
+    /// UIKit's long-press duration (`UILongPressGestureRecognizer.minimumPressDuration`'s
+    /// default), kept by the paste and copy menus when the app takes no holds.
+    static let systemPressDuration: TimeInterval = 0.5
 
     public init(phase: Phase, location: CGPoint, worldLocation: CGPoint) {
         self.phase = phase

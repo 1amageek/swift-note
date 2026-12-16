@@ -99,8 +99,10 @@ struct NoteIOSInputTests {
         let phases = Box<[(NoteHold.Phase, CGPoint)]>([])
         let decide = host.onMenuPress
         let holds = host.holds
+        #expect(host.menuPress.minimumPressDuration == NoteHold.systemPressDuration, "a note that takes no holds keeps UIKit's long press")
         host.onMenuPress = { _ in .hold }
-        host.holds.update = { phase, point in phases.value.append((phase, point)) }
+        host.holds = NoteHostHolds(isOffered: { true }, update: { phase, point in phases.value.append((phase, point)) })
+        #expect(host.menuPress.minimumPressDuration == NoteHold.duration, "a hold is recognized after the hold duration")
         defer {
             host.onMenuPress = decide
             host.holds = holds

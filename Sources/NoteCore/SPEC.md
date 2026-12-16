@@ -498,7 +498,7 @@ click does nothing, a held click is a rectangle.
 
 | From | Event | Condition | Effects |
 |---|---|---|---|
-| rect (a press on empty space, the finger or the pointer not moved beyond `SurfaceHostView.menuSlop`) | held for the long-press duration (iOS: UIKit's; macOS: `SurfaceHostingView.holdDuration`, 0.5 s) | the app gave `onNoteHold`; not editing, not read-only, no input extension claims the input, no viewport gesture | the rectangle is cancelled (no selection written, `ended(committed: false)`); the press is no tap and acts on nothing more; `began` with the press's point. The paste menu does not open |
+| rect (a press on empty space, the finger or the pointer not moved beyond `SurfaceHostView.menuSlop`) | held for the hold duration (`NoteHold.duration`, 0.35 s, on iOS and macOS; 2026-12-16, shorter than UIKit's 0.5 s: "長押し時間が少し長いな"; the paste and copy menus keep UIKit's when the app takes no holds) | the app gave `onNoteHold`; not editing, not read-only, no input extension claims the input, no viewport gesture | the rectangle is cancelled (no selection written, `ended(committed: false)`); the press is no tap and acts on nothing more; `began` with the press's point. The paste menu does not open |
 | idle (macOS) | a secondary mouse down | the same conditions; no port, start area, content or connector under the point | `began` with its point; no context menu |
 | holding | the finger or the pointer moves (the left or the secondary button held) | — | `moved` with its point |
 | holding | it is released | — | `ended` with its point |

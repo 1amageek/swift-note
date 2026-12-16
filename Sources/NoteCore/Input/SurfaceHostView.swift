@@ -24,8 +24,14 @@ final class SurfaceHostView<Content: View>: UIView, UIGestureRecognizerDelegate,
     var onPaste: (@MainActor (CGPoint?) -> Bool)?
     /// A press was held: the menu it opens on release, if any (SPEC, Paste and Copy).
     var onMenuPress: (@MainActor (CGPoint) -> NoteHeldMenu?)?
-    /// Holds on empty space (SPEC, Holding Empty Space).
-    var holds = NoteHostHolds()
+    /// Holds on empty space (SPEC, Holding Empty Space). While the app takes them the long press
+    /// is recognized after `NoteHold.duration`; otherwise after UIKit's.
+    var holds = NoteHostHolds() {
+        didSet {
+            let duration = holds.isOffered() ? NoteHold.duration : NoteHold.systemPressDuration
+            if menuPress.minimumPressDuration != duration { menuPress.minimumPressDuration = duration }
+        }
+    }
     /// Copy, cut and duplicate (SPEC, Copy).
     var copyActions = NoteHostCopyActions()
     /// What the held press opens, and the menu that is open.

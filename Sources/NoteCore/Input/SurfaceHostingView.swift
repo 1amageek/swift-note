@@ -27,8 +27,8 @@ final class SurfaceHostingView<Content: View>: NSHostingView<Content> {
     /// Holds on empty space (SPEC, Holding Empty Space).
     var holds = NoteHostHolds()
 
-    /// How long a left click is held still before it is a hold (UIKit's long-press duration).
-    static var holdDuration: TimeInterval { 0.5 }
+    /// How long a left click is held still before it is a hold.
+    static var holdDuration: TimeInterval { NoteHold.duration }
     /// How far a held click may move before the hold duration and still be a hold.
     static var holdSlop: CGFloat { 10 }
     /// The point of the left press that may become a hold, and the wait for it.
