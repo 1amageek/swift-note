@@ -508,6 +508,8 @@ click does nothing, a held click is a rectangle.
 - H-1: One hold reports `began` once, then any number of `moved`, then `ended` or
   `cancelled` once; nothing is reported outside a hold.
 - H-2: A hold writes no selection and emits no edit; it is the app's.
+- H-3: Each phase says what began the hold (`source`): a press held still (a long press, a
+  held click) or a secondary click, so an app can treat a click released at once apart.
 
 | Contract | Evidence |
 |---|---|

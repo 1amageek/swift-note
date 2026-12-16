@@ -92,6 +92,7 @@ struct NoteHoldTests {
         #expect(!state.beginHold(at: CGPoint(x: 120, y: 70), fromPress: false), "a hold is under way")
         state.continueHold(.cancelled, at: CGPoint(x: 120, y: 70))
         #expect(app.holds.map(\.phase) == [.began, .cancelled])
+        #expect(app.holds.allSatisfy { $0.source == .secondaryClick }, "each phase says what began it")
         #expect(app.holds.first?.worldLocation == CGPoint(x: 10, y: 10))
 
         state.pressEmpty(additive: false, at: .zero)

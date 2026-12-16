@@ -48,8 +48,10 @@ final class SurfaceState<ID: Hashable & Sendable> {
     /// Whether nothing the user presses lies at a world point (no port, start area, content or
     /// connector), set by the surface; a secondary press begins a hold only there.
     @ObservationIgnored var isEmptyAt: @MainActor (CGPoint) -> Bool = { _ in false }
+    /// What began the hold under way, while one is (H-1).
+    @ObservationIgnored private var holdSource: NoteHold.Source?
     /// A hold is under way (H-1).
-    @ObservationIgnored private(set) var isHolding = false
+    var isHolding: Bool { holdSource != nil }
     /// The current press opened the long-press menu: its moves and release act on nothing
     /// and it is no tap. Reset when the next press begins.
     @ObservationIgnored var pressOpenedMenu = false
@@ -583,16 +585,17 @@ final class SurfaceState<ID: Hashable & Sendable> {
         } else {
             guard machine.mode == .idle, isEmptyAt(world) else { return false }
         }
-        isHolding = true
-        holdHandler(NoteHold(phase: .began, location: screenPoint, worldLocation: world))
+        let source: NoteHold.Source = fromPress ? .press : .secondaryClick
+        holdSource = source
+        holdHandler(NoteHold(phase: .began, source: source, location: screenPoint, worldLocation: world))
         return true
     }
 
     /// Reports a later phase of the hold under way; nothing when none is (H-1).
     func continueHold(_ phase: NoteHold.Phase, at screenPoint: CGPoint) {
-        guard isHolding, phase != .began else { return }
-        if phase == .ended || phase == .cancelled { isHolding = false }
-        holdHandler?(NoteHold(phase: phase, location: screenPoint, worldLocation: viewport.screenToWorld(screenPoint)))
+        guard let source = holdSource, phase != .began else { return }
+        if phase == .ended || phase == .cancelled { holdSource = nil }
+        holdHandler?(NoteHold(phase: phase, source: source, location: screenPoint, worldLocation: viewport.screenToWorld(screenPoint)))
     }
 
     // MARK: - Copy (SPEC, Copy)

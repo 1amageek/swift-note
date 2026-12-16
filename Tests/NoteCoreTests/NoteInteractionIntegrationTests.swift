@@ -279,6 +279,7 @@ extension WindowHostedTests {
         #expect(board.holds.first?.location == CGPoint(x: 300, y: 200))
         #expect(board.holds.first?.worldLocation == CGPoint(x: 300, y: 200), "zoom 1, no offset")
         #expect(board.holds.last?.location == CGPoint(x: 330, y: 210))
+        #expect(board.holds.allSatisfy { $0.source == .secondaryClick })
 
         Self.mouse(.rightMouseDown, CGPoint(x: 80, y: 70), in: window)
         Self.mouse(.rightMouseUp, CGPoint(x: 80, y: 70), in: window)
@@ -314,6 +315,7 @@ extension WindowHostedTests {
         Self.settle(window)
         #expect(board.holds.map(\.phase) == [.began, .moved, .ended])
         #expect(board.holds.first?.location == CGPoint(x: 300, y: 200))
+        #expect(board.holds.allSatisfy { $0.source == .press })
         #expect(board.selection == ["a"], "the press's rectangle was cancelled: no tap cleared the selection")
 
         Self.mouse(.leftMouseDown, CGPoint(x: 300, y: 200), in: window)

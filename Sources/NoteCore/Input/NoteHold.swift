@@ -15,7 +15,17 @@ public struct NoteHold: Equatable, Sendable {
         case cancelled
     }
 
+    /// What began a hold.
+    public enum Source: Equatable, Sendable {
+        /// A press held still: a finger's long press, or a left click held.
+        case press
+        /// A secondary click (macOS): a right click, a two-finger click.
+        case secondaryClick
+    }
+
     public let phase: Phase
+    /// What began this hold; the same for each of its phases.
+    public let source: Source
     /// The point in the note's own space: points from its top left.
     public let location: CGPoint
     /// The same point in the world.
@@ -28,8 +38,9 @@ public struct NoteHold: Equatable, Sendable {
     /// default), kept by the paste and copy menus when the app takes no holds.
     static let systemPressDuration: TimeInterval = 0.5
 
-    public init(phase: Phase, location: CGPoint, worldLocation: CGPoint) {
+    public init(phase: Phase, source: Source = .press, location: CGPoint, worldLocation: CGPoint) {
         self.phase = phase
+        self.source = source
         self.location = location
         self.worldLocation = worldLocation
     }
