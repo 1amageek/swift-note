@@ -286,6 +286,21 @@ extension WindowHostedTests {
         #expect(board.selection.isEmpty && board.edits.isEmpty, "a hold writes no selection and emits no edit (H-2)")
     }
 
+    @Test("Where a removed card was is empty for a secondary click; a card still there is not (SPEC, Holding Empty Space)", .timeLimit(.minutes(1)))
+    func secondaryClickAfterRemoval() {
+        let board = Board()
+        let window = Self.makeWindow(board, takesHolds: true)
+        defer { window.close() }
+        board.apply(.delete(["a"]))
+        Self.settle(window)
+        Self.mouse(.rightMouseDown, CGPoint(x: 80, y: 70), in: window)
+        Self.mouse(.rightMouseUp, CGPoint(x: 80, y: 70), in: window)
+        #expect(board.holds.map(\.phase) == [.began, .ended], "card a is gone")
+        Self.mouse(.rightMouseDown, CGPoint(x: 240, y: 70), in: window)
+        Self.mouse(.rightMouseUp, CGPoint(x: 240, y: 70), in: window)
+        #expect(board.holds.count == 2, "card b is still there")
+    }
+
     @Test("A left click held still past the hold duration is a hold and no tap; one released at once is a tap (SPEC, Holding Empty Space)", .timeLimit(.minutes(1)))
     func heldClickHold() {
         let board = Board()
