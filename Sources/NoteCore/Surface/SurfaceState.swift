@@ -43,6 +43,13 @@ final class SurfaceState<ID: Hashable & Sendable> {
     @ObservationIgnored var isReadOnly = false
     /// The app's paste handling (`onNotePaste`), set by `Note`.
     @ObservationIgnored var pasteHandling: NotePasteHandling?
+    /// The app's hold handling (`onNoteHold`), set by `Note` (SPEC, Holding Empty Space).
+    @ObservationIgnored var holdHandler: (@MainActor (NoteHold) -> Void)?
+    /// Whether nothing the user presses lies at a world point (no port, start area, content or
+    /// connector), set by the surface; a secondary press begins a hold only there.
+    @ObservationIgnored var isEmptyAt: @MainActor (CGPoint) -> Bool = { _ in false }
+    /// A hold is under way (H-1).
+    @ObservationIgnored private(set) var isHolding = false
     /// The current press opened the long-press menu: its moves and release act on nothing
     /// and it is no tap. Reset when the next press begins.
     @ObservationIgnored var pressOpenedMenu = false
@@ -543,9 +550,11 @@ final class SurfaceState<ID: Hashable & Sendable> {
     /// release is no tap, and `.paste` is returned. On a content the press selected, when the
     /// selection can be copied (C-6), its release is no tap and `.selection` is returned; the
     /// press goes on. Otherwise nothing changes.
-    func menuPress() -> NoteHeldMenu? {
+    func menuPress(at screenPoint: CGPoint) -> NoteHeldMenu? {
         guard !isInputClaimed, !isViewportGestureActive else { return nil }
         if machine.isRectangle {
+            // The app takes holds on empty space (SPEC, Holding Empty Space): no paste menu.
+            if beginHold(at: screenPoint, fromPress: true) { return .hold }
             guard editing == nil, !isReadOnly, let pasteHandling, pasteHandling.canPaste() else { return nil }
             cancelInteraction()
             pressOpenedMenu = true
@@ -555,6 +564,35 @@ final class SurfaceState<ID: Hashable & Sendable> {
         guard machine.isPointerDragOnContent, copyTargets(duringPress: true) != nil else { return nil }
         pressHeldForMenu = true
         return .selection
+    }
+
+    // MARK: - Holding empty space (SPEC, Holding Empty Space)
+
+    /// Begins a hold at a point in the surface's space when the app takes holds, nothing is
+    /// edited, the note is not read-only, the input is not claimed and no viewport gesture runs:
+    /// on a held press (`fromPress`) whose rectangle is then cancelled without a selection and
+    /// whose release is no tap, or on a secondary press while idle on empty space. Reports
+    /// `began`; true when the hold began.
+    func beginHold(at screenPoint: CGPoint, fromPress: Bool) -> Bool {
+        guard let holdHandler, !isHolding, editing == nil, !isReadOnly, !isInputClaimed, !isViewportGestureActive else { return false }
+        let world = viewport.screenToWorld(screenPoint)
+        if fromPress {
+            guard machine.isRectangle else { return false }
+            cancelInteraction()
+            pressOpenedMenu = true
+        } else {
+            guard machine.mode == .idle, isEmptyAt(world) else { return false }
+        }
+        isHolding = true
+        holdHandler(NoteHold(phase: .began, location: screenPoint, worldLocation: world))
+        return true
+    }
+
+    /// Reports a later phase of the hold under way; nothing when none is (H-1).
+    func continueHold(_ phase: NoteHold.Phase, at screenPoint: CGPoint) {
+        guard isHolding, phase != .began else { return }
+        if phase == .ended || phase == .cancelled { isHolding = false }
+        holdHandler?(NoteHold(phase: phase, location: screenPoint, worldLocation: viewport.screenToWorld(screenPoint)))
     }
 
     // MARK: - Copy (SPEC, Copy)

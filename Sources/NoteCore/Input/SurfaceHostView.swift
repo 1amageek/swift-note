@@ -24,6 +24,8 @@ final class SurfaceHostView<Content: View>: UIView, UIGestureRecognizerDelegate,
     var onPaste: (@MainActor (CGPoint?) -> Bool)?
     /// A press was held: the menu it opens on release, if any (SPEC, Paste and Copy).
     var onMenuPress: (@MainActor (CGPoint) -> NoteHeldMenu?)?
+    /// Holds on empty space (SPEC, Holding Empty Space).
+    var holds = NoteHostHolds()
     /// Copy, cut and duplicate (SPEC, Copy).
     var copyActions = NoteHostCopyActions()
     /// What the held press opens, and the menu that is open.
@@ -116,6 +118,16 @@ final class SurfaceHostView<Content: View>: UIView, UIGestureRecognizerDelegate,
         case .began:
             heldMenu = onMenuPress?(point)
             heldMenuPoint = heldMenu == nil ? nil : point
+        case .changed where heldMenu == .hold:
+            holds.update(.moved, point)
+        case .ended where heldMenu == .hold:
+            heldMenu = nil
+            heldMenuPoint = nil
+            holds.update(.ended, point)
+        case .cancelled where heldMenu == .hold, .failed where heldMenu == .hold:
+            heldMenu = nil
+            heldMenuPoint = nil
+            holds.update(.cancelled, point)
         case .changed:
             // A finger held on a content that moves on drags it: no menu (SPEC, Copy).
             if heldMenu == .selection, let start = heldMenuPoint, hypot(point.x - start.x, point.y - start.y) > Self.menuSlop {

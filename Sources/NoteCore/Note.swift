@@ -27,6 +27,7 @@ public struct Note<ID: Hashable & Sendable, Contents: NoteContent>: View where C
     private var interactionHandler: ((NoteInteractionEvent<ID>) -> Void)?
     private var tapHandler: ((NoteTap<ID>) -> Void)?
     private var pasteHandling: NotePasteHandling?
+    private var holdHandler: (@MainActor (NoteHold) -> Void)?
     private var copyHandling: NoteCopyHandling<ID>?
     private var drop: NoteSurface<ID>.DropHandling?
     private var connectorAccessory: ((NoteConnectorAccessoryContext<ID>) -> AnyView)?
@@ -109,6 +110,7 @@ public struct Note<ID: Hashable & Sendable, Contents: NoteContent>: View where C
         state.viewportBinding = viewport
         state.isReadOnly = configuration.isReadOnly
         state.pasteHandling = pasteHandling
+        state.holdHandler = holdHandler
         state.copyHandling = copyHandling
         state.presentSelection = { [index, connectorIndex] ids in NoteDeletion.of(ids, contents: index, connectors: connectorIndex) }
         state.allowsPan = configuration.allowsPan
@@ -174,7 +176,12 @@ public struct Note<ID: Hashable & Sendable, Contents: NoteContent>: View where C
             onEscape: { state.endEditing() },
             canPaste: { state.canPaste() },
             onPaste: { point in state.paste(at: point) },
-            onMenuPress: { _ in state.menuPress() },
+            onMenuPress: { point in state.menuPress(at: point) },
+            holds: NoteHostHolds(
+                isOffered: { state.holdHandler != nil },
+                begin: { point, fromPress in state.beginHold(at: point, fromPress: fromPress) },
+                update: { phase, point in state.continueHold(phase, at: point) }
+            ),
             copyActions: NoteHostCopyActions(
                 canCopy: { state.canCopy() }, canCut: { state.canCut() }, canDuplicate: { state.canDuplicate() },
                 copy: { state.copySelection() }, cut: { state.cutSelection() }, duplicate: { state.duplicateSelection() }
@@ -535,6 +542,19 @@ public struct Note<ID: Hashable & Sendable, Contents: NoteContent>: View where C
     public func onNotePaste(canPaste: @escaping @MainActor () -> Bool, perform: @escaping @MainActor (CGPoint?) -> Void) -> Note {
         var copy = self
         copy.pasteHandling = NotePasteHandling(canPaste: canPaste, perform: perform)
+        return copy
+    }
+
+    /// Takes holds on empty space (SPEC, Holding Empty Space): a finger's long press on iOS;
+    /// on macOS a secondary click (a right click, a two-finger click) or a left click held
+    /// still. The note decides what empty space is and reports each hold as it goes, `began`,
+    /// `moved`, then `ended` or `cancelled`, at the point in the note's own space and in the
+    /// world; it writes no selection and emits no edit. A long press then opens no paste menu:
+    /// the app offers paste itself if it wants. Not while a content is edited or the note is
+    /// read-only.
+    public func onNoteHold(_ handler: @escaping @MainActor (NoteHold) -> Void) -> Note {
+        var copy = self
+        copy.holdHandler = handler
         return copy
     }
 

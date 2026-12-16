@@ -29,4 +29,7 @@ enum NoteHeldMenu: Equatable {
     case paste
     /// On a content, which the press selected: Cut, Copy and Duplicate.
     case selection
+    /// On empty space, taken by the app (SPEC, Holding Empty Space): no menu; the press's
+    /// moves and release are the hold's.
+    case hold
 }

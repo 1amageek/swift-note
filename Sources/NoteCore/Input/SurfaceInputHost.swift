@@ -30,6 +30,8 @@ struct SurfaceInputHost<Content: View>: NSViewRepresentable {
     let onPaste: @MainActor (CGPoint?) -> Bool
     /// A press was held (SPEC, Paste and Copy): iOS only, the Mac has no long-press menu.
     let onMenuPress: @MainActor (CGPoint) -> NoteHeldMenu?
+    /// Holds on empty space (SPEC, Holding Empty Space).
+    let holds: NoteHostHolds
     /// Copy, cut and duplicate (SPEC, Copy).
     let copyActions: NoteHostCopyActions
     /// True while a content is edited; when it turns false the host resigns keyboard focus
@@ -66,6 +68,7 @@ struct SurfaceInputHost<Content: View>: NSViewRepresentable {
         hosting.onEscape = onEscape
         hosting.canPaste = canPaste
         hosting.onPaste = onPaste
+        hosting.holds = holds
         hosting.copyActions = copyActions
         let host = NoteInputHost(
             view: view, overlayView: view.overlayView, viewport: viewport, hitTest: hitTest, claimChanged: claimChanged
@@ -85,6 +88,7 @@ struct SurfaceInputHost<Content: View>: NSViewRepresentable {
         hosting.onEscape = onEscape
         hosting.canPaste = canPaste
         hosting.onPaste = onPaste
+        hosting.holds = holds
         hosting.copyActions = copyActions
         hosting.rootView = content
         hosting.setEditing(isEditing)
@@ -123,6 +127,8 @@ struct SurfaceInputHost<Content: View>: UIViewRepresentable {
     let onPaste: @MainActor (CGPoint?) -> Bool
     /// A press was held (iOS, SPEC, Paste and Copy): the menu it opens on release, if any.
     let onMenuPress: @MainActor (CGPoint) -> NoteHeldMenu?
+    /// Holds on empty space (SPEC, Holding Empty Space).
+    let holds: NoteHostHolds
     /// Copy, cut and duplicate (SPEC, Copy).
     let copyActions: NoteHostCopyActions
     /// True while a content is edited; when it turns false the host ends text editing
@@ -160,6 +166,7 @@ struct SurfaceInputHost<Content: View>: UIViewRepresentable {
         view.canPaste = canPaste
         view.onPaste = onPaste
         view.onMenuPress = onMenuPress
+        view.holds = holds
         view.copyActions = copyActions
         let host = NoteInputHost(
             view: view, overlayView: view.overlayView, viewport: viewport, hitTest: hitTest, claimChanged: claimChanged
@@ -180,6 +187,7 @@ struct SurfaceInputHost<Content: View>: UIViewRepresentable {
         uiView.canPaste = canPaste
         uiView.onPaste = onPaste
         uiView.onMenuPress = onMenuPress
+        uiView.holds = holds
         uiView.copyActions = copyActions
         uiView.hosting.rootView = content
         uiView.setEditing(isEditing)

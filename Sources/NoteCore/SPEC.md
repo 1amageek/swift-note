@@ -486,6 +486,35 @@ system's paste action as with Command-V.
 | The long-press recognizer is fingers only and recognizes with the surface's others; the menu keeps the system's Paste only; a menu paste gives the press's point, a later one none | `NoteIOSInputTests.menuPress` (simulator; UIKit offers no touch synthesis, so the recognizer's handler is called with its states) |
 | The system's Paste in the edit menu shows no paste prompt | not verified (no device run) |
 
+## Holding Empty Space (2026-12-16)
+
+An app can take a hold on empty space (`onNoteHold`), for example to open its own menu at the
+place: a finger's long press on iOS (the press of the long-press menu, P-4), and on macOS a
+secondary click (a right click, a two-finger click) or a left click held still. The note
+decides what empty space is and reports the hold as it goes, in the note's own space (points
+from its top left) and in the world; what opens and what is chosen are the app's. Without
+`onNoteHold` nothing here changes: a long press opens the paste menu as above, a secondary
+click does nothing, a held click is a rectangle.
+
+| From | Event | Condition | Effects |
+|---|---|---|---|
+| rect (a press on empty space, the finger or the pointer not moved beyond `SurfaceHostView.menuSlop`) | held for the long-press duration (iOS: UIKit's; macOS: `SurfaceHostingView.holdDuration`, 0.5 s) | the app gave `onNoteHold`; not editing, not read-only, no input extension claims the input, no viewport gesture | the rectangle is cancelled (no selection written, `ended(committed: false)`); the press is no tap and acts on nothing more; `began` with the press's point. The paste menu does not open |
+| idle (macOS) | a secondary mouse down | the same conditions; no port, start area, content or connector under the point | `began` with its point; no context menu |
+| holding | the finger or the pointer moves (the left or the secondary button held) | — | `moved` with its point |
+| holding | it is released | — | `ended` with its point |
+| holding | the long press is cancelled | — | `cancelled` |
+| rect, idle | any condition false | — | nothing: the press goes on as before |
+
+- H-1: One hold reports `began` once, then any number of `moved`, then `ended` or
+  `cancelled` once; nothing is reported outside a hold.
+- H-2: A hold writes no selection and emits no edit; it is the app's.
+
+| Contract | Evidence |
+|---|---|
+| A held press on empty space begins a hold that cancels its rectangle without a selection; its moves and release are reported in order with world points; no hold on content, read-only, while editing or with the input claimed; without `onNoteHold` the paste menu is as before; a secondary press begins one only on empty space | `NoteHoldTests` (the surface state; platform-free) |
+| A secondary click on empty space reports `began` and its release `ended`, on a content nothing; a left click held still past the hold duration reports a hold and no tap, one released at once is a tap (macOS, a real window) | `NoteInteractionIntegrationTests.secondaryClickHold`, `heldClickHold` |
+| The long press reports the hold's phases on iOS | `NoteIOSInputTests.hold` (simulator; the recognizer's handler is called with its states) |
+
 ## Copy (2026-12-08)
 
 The surface answers the platform's copy, cut and duplicate actions (`copy:`, `cut:`:

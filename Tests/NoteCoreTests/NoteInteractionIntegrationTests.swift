@@ -34,6 +34,8 @@ extension WindowHostedTests {
         var canCopy = true
         var copied: [[String]] = []
         var duplicated: [[String]] = []
+        /// The holds reported (SPEC, Holding Empty Space).
+        var holds: [NoteHold] = []
 
         func apply(_ edit: NoteEdit<String>) {
             edits.append(edit)
@@ -51,7 +53,17 @@ extension WindowHostedTests {
 
     struct BoardView: View {
         @Bindable var board: Board
+        /// The note takes holds on empty space.
+        var takesHolds = false
         var body: some View {
+            if takesHolds {
+                note.onNoteHold { board.holds.append($0) }
+            } else {
+                note
+            }
+        }
+
+        private var note: Note<String, some NoteContent<String>> {
             Note(selection: $board.selection) {
                 NoteContents(board.cards, frame: \.frame) { card in
                     Text(card.id).frame(maxWidth: .infinity, maxHeight: .infinity).background(.gray.opacity(0.3))
@@ -83,7 +95,7 @@ extension WindowHostedTests {
         override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     }
 
-    static func makeWindow(_ board: Board) -> NSWindow {
+    static func makeWindow(_ board: Board, takesHolds: Bool = false) -> NSWindow {
         SurfaceHostingTesting.acceptsFirstMouse = true
         let window = NSWindow(
             contentRect: NSRect(origin: .zero, size: size),
@@ -92,7 +104,7 @@ extension WindowHostedTests {
             defer: false
         )
         window.isReleasedWhenClosed = false
-        window.contentView = FirstMouseHostingView(rootView: BoardView(board: board))
+        window.contentView = FirstMouseHostingView(rootView: BoardView(board: board, takesHolds: takesHolds))
         window.orderFrontRegardless()
         settle(window)
         return window
@@ -253,6 +265,48 @@ extension WindowHostedTests {
         #expect(Self.target(of: paste, in: window) == nil, "nothing to paste: Edit › Paste finds no target and is disabled")
         #expect(window.firstResponder?.tryToPerform(paste, with: nil) == false)
         #expect(board.pastes == 1)
+    }
+
+    @Test("A secondary click on empty space begins a hold, its release ends it; on a content nothing (SPEC, Holding Empty Space)", .timeLimit(.minutes(1)))
+    func secondaryClickHold() {
+        let board = Board()
+        let window = Self.makeWindow(board, takesHolds: true)
+        defer { window.close() }
+        Self.mouse(.rightMouseDown, CGPoint(x: 300, y: 200), in: window)
+        Self.mouse(.rightMouseDragged, CGPoint(x: 320, y: 200), in: window)
+        Self.mouse(.rightMouseUp, CGPoint(x: 330, y: 210), in: window)
+        #expect(board.holds.map(\.phase) == [.began, .moved, .ended])
+        #expect(board.holds.first?.location == CGPoint(x: 300, y: 200))
+        #expect(board.holds.first?.worldLocation == CGPoint(x: 300, y: 200), "zoom 1, no offset")
+        #expect(board.holds.last?.location == CGPoint(x: 330, y: 210))
+
+        Self.mouse(.rightMouseDown, CGPoint(x: 80, y: 70), in: window)
+        Self.mouse(.rightMouseUp, CGPoint(x: 80, y: 70), in: window)
+        #expect(board.holds.count == 3, "a secondary click on a content is no hold")
+        #expect(board.selection.isEmpty && board.edits.isEmpty, "a hold writes no selection and emits no edit (H-2)")
+    }
+
+    @Test("A left click held still past the hold duration is a hold and no tap; one released at once is a tap (SPEC, Holding Empty Space)", .timeLimit(.minutes(1)))
+    func heldClickHold() {
+        let board = Board()
+        board.selection = ["a"]
+        let window = Self.makeWindow(board, takesHolds: true)
+        defer { window.close() }
+        Self.mouse(.leftMouseDown, CGPoint(x: 300, y: 200), in: window)
+        WindowHostedTests.waitUntil(in: window) { !board.holds.isEmpty }
+        Self.mouse(.leftMouseDragged, CGPoint(x: 340, y: 220), in: window)
+        Self.mouse(.leftMouseUp, CGPoint(x: 340, y: 220), in: window)
+        Self.settle(window)
+        #expect(board.holds.map(\.phase) == [.began, .moved, .ended])
+        #expect(board.holds.first?.location == CGPoint(x: 300, y: 200))
+        #expect(board.selection == ["a"], "the press's rectangle was cancelled: no tap cleared the selection")
+
+        Self.mouse(.leftMouseDown, CGPoint(x: 300, y: 200), in: window)
+        Self.mouse(.leftMouseUp, CGPoint(x: 300, y: 200), in: window)
+        Self.settle(window)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.6))
+        #expect(board.holds.count == 3, "a click released at once is no hold")
+        #expect(board.selection.isEmpty, "it is a tap on empty space")
     }
 
     @Test("Edit › Copy, Cut and a Duplicate item targeting the surface are enabled and act once by their keys; with nothing copyable they find no target (SPEC, Copy)", .timeLimit(.minutes(1)))

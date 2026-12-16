@@ -24,6 +24,17 @@ final class SurfaceHostingView<Content: View>: NSHostingView<Content> {
     var onPaste: (@MainActor (CGPoint?) -> Bool)?
     /// Copy, cut and duplicate (SPEC, Copy).
     var copyActions = NoteHostCopyActions()
+    /// Holds on empty space (SPEC, Holding Empty Space).
+    var holds = NoteHostHolds()
+
+    /// How long a left click is held still before it is a hold (UIKit's long-press duration).
+    static var holdDuration: TimeInterval { 0.5 }
+    /// How far a held click may move before the hold duration and still be a hold.
+    static var holdSlop: CGFloat { 10 }
+    /// The point of the left press that may become a hold, and the wait for it.
+    private var pendingHold: (point: CGPoint, wait: Timer)?
+    /// A hold is under way, begun by the left or the secondary button.
+    private var holdButton: NSEvent.EventType?
 
     override var acceptsFirstResponder: Bool { true }
 
@@ -36,8 +47,88 @@ final class SurfaceHostingView<Content: View>: NSHostingView<Content> {
         let local = convert(event.locationInWindow, from: nil)
         let point = isFlipped ? local : CGPoint(x: local.x, y: bounds.height - local.y)
         let flags = event.modifierFlags
-        onPress?(event.clickCount, point, flags.contains(.command) || flags.contains(.shift))
+        let additive = flags.contains(.command) || flags.contains(.shift)
+        onPress?(event.clickCount, point, additive)
         super.mouseDown(with: event)
+        // A click held still may become a hold (SPEC, Holding Empty Space): the note decides
+        // once the press has begun its rectangle.
+        cancelPendingHold()
+        if holds.isOffered(), event.clickCount == 1, !additive {
+            // A run-loop timer in the common modes: it fires while AppKit delivers the press's
+            // events, in whatever mode the run loop is then.
+            let wait = Timer(timeInterval: Self.holdDuration, repeats: false) { [weak self] _ in
+                MainActor.assumeIsolated { self?.holdWaitEnded() }
+            }
+            RunLoop.main.add(wait, forMode: .common)
+            pendingHold = (point, wait)
+        }
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        let point = surfacePoint(of: event)
+        if let pending = pendingHold, hypot(point.x - pending.point.x, point.y - pending.point.y) > Self.holdSlop {
+            cancelPendingHold()
+        }
+        if holdButton == .leftMouseDown {
+            holds.update(.moved, point)
+        }
+        super.mouseDragged(with: event)
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        cancelPendingHold()
+        if holdButton == .leftMouseDown {
+            holdButton = nil
+            holds.update(.ended, surfacePoint(of: event))
+        }
+        super.mouseUp(with: event)
+    }
+
+    /// A secondary click (a right click, a two-finger click) on empty space begins a hold; it
+    /// opens no context menu then. Elsewhere it goes on as before.
+    override func rightMouseDown(with event: NSEvent) {
+        cancelPendingHold()
+        if holdButton == nil, holds.isOffered(), holds.begin(surfacePoint(of: event), false) {
+            holdButton = .rightMouseDown
+            return
+        }
+        super.rightMouseDown(with: event)
+    }
+
+    override func rightMouseDragged(with event: NSEvent) {
+        guard holdButton == .rightMouseDown else {
+            super.rightMouseDragged(with: event)
+            return
+        }
+        holds.update(.moved, surfacePoint(of: event))
+    }
+
+    override func rightMouseUp(with event: NSEvent) {
+        guard holdButton == .rightMouseDown else {
+            super.rightMouseUp(with: event)
+            return
+        }
+        holdButton = nil
+        holds.update(.ended, surfacePoint(of: event))
+    }
+
+    private func holdWaitEnded() {
+        guard let pending = pendingHold else { return }
+        pendingHold = nil
+        if holdButton == nil, holds.begin(pending.point, true) {
+            holdButton = .leftMouseDown
+        }
+    }
+
+    private func cancelPendingHold() {
+        pendingHold?.wait.invalidate()
+        pendingHold = nil
+    }
+
+    /// An event's point in this view's flipped coordinates (the surface's local space).
+    private func surfacePoint(of event: NSEvent) -> CGPoint {
+        let local = convert(event.locationInWindow, from: nil)
+        return isFlipped ? local : CGPoint(x: local.x, y: bounds.height - local.y)
     }
 
     override func keyDown(with event: NSEvent) {

@@ -70,10 +70,28 @@ struct NoteSurface<ID: Hashable & Sendable>: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        GeometryReader { proxy in
-            surface(size: proxy.size)
+        // What a secondary press finds empty, read from this declaration (SPEC, Holding Empty
+        // Space). The reader holds this surface and so the state: it is dropped when the
+        // surface goes away, so the state does not keep itself.
+        let surface = self
+        state.isEmptyAt = { world in surface.isEmpty(at: world) }
+        return GeometryReader { proxy in
+            self.surface(size: proxy.size)
                 .onChange(of: proxy.size, initial: true) { _, size in state.surfaceSize = size }
         }
+        .onAppear { state.isEmptyAt = { world in surface.isEmpty(at: world) } }
+        .onDisappear { state.isEmptyAt = { _ in false } }
+    }
+
+    /// Nothing the user presses lies at a world point: no port, start area, content or
+    /// connector (the order a press looks in).
+    private func isEmpty(at world: CGPoint) -> Bool {
+        let viewport = state.viewport
+        let editing = state.editing
+        if targeting.declaredPort(at: world, zoom: viewport.zoom, editing: editing) != nil { return false }
+        if targeting.startArea(at: world, zoom: viewport.zoom, editing: editing) != nil { return false }
+        if case .empty = target(at: world, viewport: viewport) { return true }
+        return false
     }
 
     private func surface(size: CGSize) -> some View {

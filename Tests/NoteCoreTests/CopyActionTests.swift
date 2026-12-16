@@ -98,7 +98,7 @@ struct CopyActionTests {
         let state = Self.state(app)
         state.pressContent("a", additive: false, at: .zero, framesInDataOrder: { ids in ids.map { ($0, CGRect(x: 0, y: 0, width: 10, height: 10)) } })
         #expect(app.selection == ["a"])
-        #expect(state.menuPress() == .selection)
+        #expect(state.menuPress(at: .zero) == .selection)
         #expect(state.pressHeldForMenu, "its release is no tap")
         #expect(state.machine.isPointerDragOnContent, "the press goes on: a move still moves the content")
         state.cancelInteraction()
@@ -106,15 +106,15 @@ struct CopyActionTests {
 
         app.canCopy = false
         state.pressContent("a", additive: false, at: .zero, framesInDataOrder: { ids in ids.map { ($0, CGRect(x: 0, y: 0, width: 10, height: 10)) } })
-        #expect(state.menuPress() == nil && !state.pressHeldForMenu, "nothing to copy: no menu")
+        #expect(state.menuPress(at: .zero) == nil && !state.pressHeldForMenu, "nothing to copy: no menu")
         state.cancelInteraction()
         app.canCopy = true
 
         state.setInputClaimed(true)
-        #expect(state.menuPress() == nil)
+        #expect(state.menuPress(at: .zero) == nil)
         state.setInputClaimed(false)
         state.pressEmpty(additive: false, at: .zero)
-        #expect(state.menuPress() == nil, "empty space: the paste menu, which this note does not have")
+        #expect(state.menuPress(at: .zero) == nil, "empty space: the paste menu, which this note does not have")
         state.cancelInteraction()
     }
 }

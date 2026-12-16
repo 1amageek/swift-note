@@ -90,6 +90,35 @@ struct NoteIOSInputTests {
         #expect(!host.canPerformAction(paste, withSender: nil), "nothing to paste: the action goes on up the chain")
     }
 
+    @Test("A long press the note took as a hold reports its moves and release, or its cancel, and opens no menu (SPEC, Holding Empty Space)")
+    func hold() throws {
+        let pasted = Box<[CGPoint?]>([])
+        let (window, root) = Self.host(Self.pastingNote(pasted, canPaste: Box(true)))
+        defer { window.isHidden = true }
+        let host = try #require(Self.surfaceHost(in: root))
+        let phases = Box<[(NoteHold.Phase, CGPoint)]>([])
+        let decide = host.onMenuPress
+        let holds = host.holds
+        host.onMenuPress = { _ in .hold }
+        host.holds.update = { phase, point in phases.value.append((phase, point)) }
+        defer {
+            host.onMenuPress = decide
+            host.holds = holds
+        }
+        host.handleMenuPress(state: .began, at: CGPoint(x: 200, y: 150))
+        host.handleMenuPress(state: .changed, at: CGPoint(x: 220, y: 150))
+        host.handleMenuPress(state: .ended, at: CGPoint(x: 230, y: 160))
+        #expect(phases.value.map(\.0) == [.moved, .ended])
+        #expect(phases.value.last?.1 == CGPoint(x: 230, y: 160))
+        #expect(host.menuPoint == nil, "no menu opens")
+
+        host.handleMenuPress(state: .began, at: CGPoint(x: 50, y: 50))
+        host.handleMenuPress(state: .cancelled, at: CGPoint(x: 50, y: 50))
+        host.handleMenuPress(state: .changed, at: CGPoint(x: 60, y: 50))
+        #expect(phases.value.map(\.0) == [.moved, .ended, .cancelled], "nothing after the cancel")
+        #expect(pasted.value.isEmpty)
+    }
+
     @Test("The long-press menu: fingers only, alongside the surface's gestures; the system's Paste only; its paste lands at the press, a later one has no place (P-3, P-4)")
     func menuPress() throws {
         let pasted = Box<[CGPoint?]>([])
