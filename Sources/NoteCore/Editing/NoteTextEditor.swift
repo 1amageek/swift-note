@@ -366,7 +366,9 @@ struct NoteTextEditor: UIViewRepresentable {
     /// Takes keyboard focus when it joins a window, with the insertion point at the end.
     final class FocusingTextView: UITextView {
         weak var coordinator: Coordinator?
-        private let promptView = PromptView()
+        // Create the overlay on first use. UIKit's TextKit 2 initializer can return
+        // a subclass instance without running its stored property initializers.
+        private lazy var promptView = PromptView()
 
         /// The prompt laid out as the display lays it out; nil for a box without one. Shown
         /// while the view holds no text, marked text included (TL-6).

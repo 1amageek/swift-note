@@ -246,6 +246,24 @@ struct NoteIOSInputTests {
         #expect(SurfaceHostView<EmptyView>.landsInGestureHandlingContent(inside, hosting: hosting))
     }
 
+    @Test("An empty TextKit 2 editor shows its prompt on first update, and reuses it after typing")
+    func emptyEditorPrompt() throws {
+        let view = NoteTextEditor.FocusingTextView(usingTextLayoutManager: true)
+        view.frame = CGRect(x: 0, y: 0, width: 200, height: 100)
+        #expect(view.textLayoutManager != nil)
+        view.prompt = NoteTextLayout(attributed: NSAttributedString(string: "Title"), width: 200)
+        let prompt = try #require(view.subviews.compactMap { $0 as? NoteTextEditor.PromptView }.first)
+        #expect(!prompt.isHidden && !prompt.isUserInteractionEnabled)
+        view.text = "A"
+        view.updatePrompt()
+        #expect(prompt.isHidden)
+        view.text = ""
+        view.updatePrompt()
+        #expect(!prompt.isHidden)
+        view.prompt = nil
+        #expect(prompt.isHidden)
+    }
+
     @Test("The text editor's Escape, Tab, Shift-Tab and Return go to the owner first, then end editing or insert; marked text keeps them (G-5)")
     func editorKeys() {
         let commands = Box<[NoteTextCommand]>([])

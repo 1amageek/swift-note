@@ -2503,7 +2503,7 @@ NoteTextBox(text: $text, font: .body, color: .secondary, insets: insets,
 | TL-1 | `NoteTextLeadTests.layout`: a 24 pt bold lead over 13 pt body measures the lead line, `spacingAfter` and the body lines; a lead with no body measures the lead line alone (28.0), no spacing after a last paragraph. Auteur's note card, display and editing captured on a dark Canvas at zoom 1 and 2: the title and the body start at the same place |
 | TL-2 | `NoteTextLeadTests.typing`: in a window, typing after the lead's line break takes the body's font, in the lead the lead's |
 | TL-3 | `NoteTextLeadTests.composition`: marked text survives a re-render (red before the fix, green after) |
-| TL-6 | `NoteTextLeadTests.prompt`: an empty edited box shows its prompt; typing hides it, deleting shows it again, marked text hides it |
+| TL-6 | `NoteIOSInputTests.emptyEditorPrompt` (iOS) and `NoteTextLeadTests.prompt` (macOS) cover first display, typing and clearing. The macOS test also covers marked text. |
 | TL-4, TL-5 | The full `NoteCoreTests` (367 tests, 64 suites) pass on macOS; the package builds for the iOS Simulator. The iOS editor's fit and composition are compiled, not run |
 
 ---
