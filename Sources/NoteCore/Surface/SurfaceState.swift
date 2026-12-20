@@ -46,8 +46,11 @@ final class SurfaceState<ID: Hashable & Sendable> {
     /// The app's hold handling (`onNoteHold`), set by `Note` (SPEC, Holding Empty Space).
     @ObservationIgnored var holdHandler: (@MainActor (NoteHold) -> Void)?
     /// Whether nothing the user presses lies at a world point (no port, start area, content or
-    /// connector), set by the surface; a secondary press begins a hold only there.
+    /// connector), set by the surface for holds that start without a rectangle.
     @ObservationIgnored var isEmptyAt: @MainActor (CGPoint) -> Bool = { _ in false }
+    /// UIKit may recognize a stationary hold before SwiftUI delivers the first drag update.
+    /// Keep the touch origin independent of the short double-click pairing window.
+    @ObservationIgnored private var pendingTouch: CGPoint?
     /// What began the hold under way, while one is (H-1).
     @ObservationIgnored private var holdSource: NoteHold.Source?
     /// A hold is under way (H-1).
@@ -212,6 +215,10 @@ final class SurfaceState<ID: Hashable & Sendable> {
     /// gesture never sees (one on a live editor) stays unpaired and is dropped by the
     /// next press elsewhere or after the pairing window.
     func recordPress(clickCount: Int, at point: CGPoint) {
+        #if os(iOS)
+        pendingTouch = point
+        pressOpenedMenu = false
+        #endif
         let now = ProcessInfo.processInfo.systemUptime
         lastPressCount = clickCount
         if let surface = pendingSurfacePress, Self.samePress(surface.point, surface.time, point, now) {
@@ -226,6 +233,7 @@ final class SurfaceState<ID: Hashable & Sendable> {
     /// The pointer gesture pressed the surface at `point`; `doubleClick` handles the press
     /// as a double click if the host reports it as the second click of one.
     func surfacePressed(at point: CGPoint, doubleClick: @escaping @MainActor () -> Void) {
+        pendingTouch = nil
         let now = ProcessInfo.processInfo.systemUptime
         if let host = pendingHostPress, Self.samePress(host.point, host.time, point, now) {
             pendingHostPress = nil
@@ -554,9 +562,9 @@ final class SurfaceState<ID: Hashable & Sendable> {
     /// press goes on. Otherwise nothing changes.
     func menuPress(at screenPoint: CGPoint) -> NoteHeldMenu? {
         guard !isInputClaimed, !isViewportGestureActive else { return nil }
+        // A stationary touch can still be awaiting its first surface update.
+        if beginHold(at: pendingTouch ?? screenPoint, fromPress: true) { return .hold }
         if machine.isRectangle {
-            // The app takes holds on empty space (SPEC, Holding Empty Space): no paste menu.
-            if beginHold(at: screenPoint, fromPress: true) { return .hold }
             guard editing == nil, !isReadOnly, let pasteHandling, pasteHandling.canPaste() else { return nil }
             cancelInteraction()
             pressOpenedMenu = true
@@ -572,18 +580,19 @@ final class SurfaceState<ID: Hashable & Sendable> {
 
     /// Begins a hold at a point in the surface's space when the app takes holds, nothing is
     /// edited, the note is not read-only, the input is not claimed and no viewport gesture runs:
-    /// on a held press (`fromPress`) whose rectangle is then cancelled without a selection and
-    /// whose release is no tap, or on a secondary press while idle on empty space. Reports
-    /// `began`; true when the hold began.
+    /// cancel an existing rectangle without selecting, or hit-test an idle secondary press
+    /// or a touch awaiting its first drag update. A held press consumes its own release.
     func beginHold(at screenPoint: CGPoint, fromPress: Bool) -> Bool {
         guard let holdHandler, !isHolding, editing == nil, !isReadOnly, !isInputClaimed, !isViewportGestureActive else { return false }
         let world = viewport.screenToWorld(screenPoint)
-        if fromPress {
-            guard machine.isRectangle else { return false }
+        if fromPress && machine.isRectangle {
             cancelInteraction()
-            pressOpenedMenu = true
         } else {
-            guard machine.mode == .idle, isEmptyAt(world) else { return false }
+            guard !fromPress || pendingTouch != nil, machine.mode == .idle, isEmptyAt(world) else { return false }
+        }
+        if fromPress {
+            pendingTouch = nil
+            pressOpenedMenu = true
         }
         let source: NoteHold.Source = fromPress ? .press : .secondaryClick
         holdSource = source

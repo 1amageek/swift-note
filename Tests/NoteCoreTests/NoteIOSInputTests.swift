@@ -90,6 +90,42 @@ struct NoteIOSInputTests {
         #expect(!host.canPerformAction(paste, withSender: nil), "nothing to paste: the action goes on up the chain")
     }
 
+    @Test("A stationary touch can open a hold before SwiftUI sends a drag update")
+    func holdBeforeDrag() throws {
+        let holds = Box<[NoteHold]>([])
+        let selection = Box<Set<String>>(["a"])
+        let items = [Item(id: "a", frame: CGRect(x: 10, y: 10, width: 50, height: 50))]
+        let note = Note(selection: Binding(get: { selection.value }, set: { selection.value = $0 })) {
+            NoteContents(items, frame: \.frame) { _ in Color.gray }
+        }
+        .onNoteHold { holds.value.append($0) }
+        let (window, root) = Self.host(note)
+        defer { window.isHidden = true }
+        let host = try #require(Self.surfaceHost(in: root))
+        let state = host.hosting.rootView.state
+        let start = CGPoint(x: 200, y: 150)
+        let moved = CGPoint(x: 200, y: 98)
+        host.onPress?(1, start, false)
+        host.handleMenuPress(state: .began, at: CGPoint(x: 202, y: 150))
+        #expect(holds.value.first?.location == start)
+        host.handleMenuPress(state: .changed, at: moved)
+        host.handleMenuPress(state: .ended, at: moved)
+        #expect(holds.value.map(\.phase) == [.began, .moved, .ended])
+        #expect(holds.value.allSatisfy { $0.source == .press })
+        #expect(state.pressOpenedMenu && !state.isHolding)
+        #expect(selection.value == ["a"])
+        host.onPress?(1, CGPoint(x: 58, y: 30), false)
+        #expect(!state.pressOpenedMenu)
+        host.handleMenuPress(state: .began, at: CGPoint(x: 63, y: 30))
+        host.handleMenuPress(state: .ended, at: CGPoint(x: 63, y: 30))
+        #expect(holds.value.count == 3, "a press starting on content cannot drift into a hold")
+        host.onPress?(1, start, false)
+        host.handleMenuPress(state: .began, at: start)
+        host.handleMenuPress(state: .cancelled, at: start)
+        #expect(holds.value.map(\.phase) == [.began, .moved, .ended, .began, .cancelled])
+        #expect(state.pressOpenedMenu && !state.isHolding)
+    }
+
     @Test("A long press the note took as a hold reports its moves and release, or its cancel, and opens no menu (SPEC, Holding Empty Space)")
     func hold() throws {
         let pasted = Box<[CGPoint?]>([])

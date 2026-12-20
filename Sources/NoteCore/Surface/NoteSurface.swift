@@ -70,7 +70,7 @@ struct NoteSurface<ID: Hashable & Sendable>: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        // What a secondary press finds empty, read from this declaration (SPEC, Holding Empty
+        // What a hold without a rectangle finds empty, read from this declaration (SPEC, Holding Empty
         // Space). The reader holds this surface and so the state: it is dropped when the
         // surface goes away, so the state does not keep itself.
         let surface = self
@@ -86,6 +86,7 @@ struct NoteSurface<ID: Hashable & Sendable>: View {
     /// Nothing the user presses lies at a world point: no port, start area, content or
     /// connector (the order a press looks in).
     private func isEmpty(at world: CGPoint) -> Bool {
+        guard configuration.allowsContentInteraction else { return false }
         let viewport = state.viewport
         let editing = state.editing
         if targeting.declaredPort(at: world, zoom: viewport.zoom, editing: editing) != nil { return false }
@@ -1305,7 +1306,12 @@ struct NoteSurface<ID: Hashable & Sendable>: View {
                     return
                 }
                 // The press opened the long-press menu (SPEC, Paste): it acts on nothing more.
+                #if os(iOS)
+                // UIKit resets this on touch-down. Even the first update can arrive after lift.
+                if state.pressOpenedMenu { return }
+                #else
                 if isPointerDown, state.pressOpenedMenu { return }
+                #endif
                 if !isPointerDown {
                     isPointerDown = true
                     pressWasDoubleClick = false
@@ -1331,7 +1337,7 @@ struct NoteSurface<ID: Hashable & Sendable>: View {
             .onEnded { value in
                 guard isPointerDown else { return }
                 isPointerDown = false
-                guard configuration.allowsContentInteraction else { return }
+                guard configuration.allowsContentInteraction, !state.pressOpenedMenu else { return }
                 // T-1: a press released without moving is a tap (unless it was the second
                 // press of a double click, reported as such).
                 let moved = hypot(value.translation.width, value.translation.height)
