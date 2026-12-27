@@ -1376,11 +1376,18 @@ Note(selection: $selection, editing: $editing, viewport: $viewport) {
   elements, no retained resolver in a record. Identity, endpoints, joints and label
   survive modifiers. Use the same numeric normalization as the style initializer.
   The resolved record feeds the existing index, geometry, input and renderer.
+- A-8: A client can chain per-element path and label modifiers using inline
+  optional checks and inferred values in a single declaration. On the main actor,
+  `resolvedStyle(for:)` evaluates the same base and winning overrides for the supplied
+  element in O(1) plus callback costs, without traversing the collection. Each
+  call reads current inputs. With stable inputs it agrees with the declared
+  record, so callers can compute matching geometry outside the note.
 
 ## Verification
 
 | Contract | Evidence |
 |---|---|
+| A-8 inferred chains and public geometry | `Verification/ConnectorModifiers`, `NoteConnectorPublicTests`, `NoteConnectorModifierTests.example` |
 | A-7 overwrite, independence and deferred evaluation | `Verification/ConnectorModifiers`, `NoteConnectorModifierTests`, `NoteConnectorIntegrationTests` |
 | A-1 builder forms, several collections, shared ID, duplicates across collections | unit tests on the declaration |
 | A-2, A-3 | existing integration tests migrated to the new shape; a test with two collections of different types (order, hit, edits) |

@@ -94,8 +94,14 @@ where Data.Element: Identifiable, Data.Element.ID: Sendable {
         }
     }
 
-    /// Applies only the winning overrides before handing values to the renderer.
-    @MainActor private func resolvedStyle(for element: Data.Element) -> NoteConnectorStyle {
+    /// Returns the style used to draw the supplied element, including all overrides.
+    ///
+    /// Use this style with ``NoteConnectorGeometry``. Each call evaluates the base
+    /// style and the last resolver for each overridden attribute. Keep their inputs
+    /// stable between measuring and drawing. The element need not be in the collection.
+    ///
+    /// - Complexity: O(1) plus the cost of the resolvers.
+    @MainActor public func resolvedStyle(for element: Data.Element) -> NoteConnectorStyle {
         var style = baseStyle(element)
         if let routeValue { style.route = routeValue(element) }
         if let cornerRadiusValue { style.cornerRadius = NoteConnectorStyle.normalizedRadius(cornerRadiusValue(element)) }
@@ -121,7 +127,9 @@ where Data.Element: Identifiable, Data.Element.ID: Sendable {
     }
 
     /// Resolves the path between endpoints per connector.
-    public func route(by resolve: @escaping (Data.Element) -> NoteConnectorStyle.Route) -> Self {
+    public func route(
+        @NoteConnectorValueBuilder<NoteConnectorStyle.Route> by resolve: @escaping (Data.Element) -> NoteConnectorStyle.Route
+    ) -> Self {
         var copy = self
         copy.routeValue = resolve
         return copy
@@ -133,7 +141,9 @@ where Data.Element: Identifiable, Data.Element.ID: Sendable {
     }
 
     /// Resolves the corner radius in world units per connector.
-    public func cornerRadius(by resolve: @escaping (Data.Element) -> CGFloat) -> Self {
+    public func cornerRadius(
+        @NoteConnectorValueBuilder<CGFloat> by resolve: @escaping (Data.Element) -> CGFloat
+    ) -> Self {
         var copy = self
         copy.cornerRadiusValue = resolve
         return copy
@@ -150,7 +160,9 @@ where Data.Element: Identifiable, Data.Element.ID: Sendable {
     }
 
     /// Resolves the reach of curved control points per connector.
-    public func curvature(by resolve: @escaping (Data.Element) -> NoteConnectorStyle.Curvature) -> Self {
+    public func curvature(
+        @NoteConnectorValueBuilder<NoteConnectorStyle.Curvature> by resolve: @escaping (Data.Element) -> NoteConnectorStyle.Curvature
+    ) -> Self {
         var copy = self
         copy.curvatureValue = resolve
         return copy
@@ -167,7 +179,9 @@ where Data.Element: Identifiable, Data.Element.ID: Sendable {
     }
 
     /// Resolves the line color per connector.
-    public func stroke(by resolve: @escaping (Data.Element) -> Color) -> Self {
+    public func stroke(
+        @NoteConnectorValueBuilder<Color> by resolve: @escaping (Data.Element) -> Color
+    ) -> Self {
         var copy = self
         copy.strokeValue = resolve
         return copy
@@ -179,7 +193,9 @@ where Data.Element: Identifiable, Data.Element.ID: Sendable {
     }
 
     /// Resolves the line width per connector.
-    public func lineWidth(by resolve: @escaping (Data.Element) -> CGFloat) -> Self {
+    public func lineWidth(
+        @NoteConnectorValueBuilder<CGFloat> by resolve: @escaping (Data.Element) -> CGFloat
+    ) -> Self {
         var copy = self
         copy.lineWidthValue = resolve
         return copy
@@ -196,7 +212,9 @@ where Data.Element: Identifiable, Data.Element.ID: Sendable {
     }
 
     /// Resolves the dash lengths, empty for a solid line per connector.
-    public func dash(by resolve: @escaping (Data.Element) -> [CGFloat]) -> Self {
+    public func dash(
+        @NoteConnectorValueBuilder<[CGFloat]> by resolve: @escaping (Data.Element) -> [CGFloat]
+    ) -> Self {
         var copy = self
         copy.dashValue = resolve
         return copy
@@ -208,7 +226,9 @@ where Data.Element: Identifiable, Data.Element.ID: Sendable {
     }
 
     /// Resolves the dash speed toward the target, negative toward the source per connector.
-    public func dashSpeed(by resolve: @escaping (Data.Element) -> CGFloat) -> Self {
+    public func dashSpeed(
+        @NoteConnectorValueBuilder<CGFloat> by resolve: @escaping (Data.Element) -> CGFloat
+    ) -> Self {
         var copy = self
         copy.dashSpeedValue = resolve
         return copy
@@ -220,7 +240,9 @@ where Data.Element: Identifiable, Data.Element.ID: Sendable {
     }
 
     /// Resolves the mark at the source per connector.
-    public func sourceMark(by resolve: @escaping (Data.Element) -> NoteConnectorStyle.EndMark) -> Self {
+    public func sourceMark(
+        @NoteConnectorValueBuilder<NoteConnectorStyle.EndMark> by resolve: @escaping (Data.Element) -> NoteConnectorStyle.EndMark
+    ) -> Self {
         var copy = self
         copy.sourceMarkValue = resolve
         return copy
@@ -232,7 +254,9 @@ where Data.Element: Identifiable, Data.Element.ID: Sendable {
     }
 
     /// Resolves the mark at the target per connector.
-    public func targetMark(by resolve: @escaping (Data.Element) -> NoteConnectorStyle.EndMark) -> Self {
+    public func targetMark(
+        @NoteConnectorValueBuilder<NoteConnectorStyle.EndMark> by resolve: @escaping (Data.Element) -> NoteConnectorStyle.EndMark
+    ) -> Self {
         var copy = self
         copy.targetMarkValue = resolve
         return copy
@@ -244,7 +268,9 @@ where Data.Element: Identifiable, Data.Element.ID: Sendable {
     }
 
     /// Resolves the units of line width, dashes, dash speed and open arrows per connector.
-    public func lineScale(by resolve: @escaping (Data.Element) -> NoteConnectorStyle.Scale) -> Self {
+    public func lineScale(
+        @NoteConnectorValueBuilder<NoteConnectorStyle.Scale> by resolve: @escaping (Data.Element) -> NoteConnectorStyle.Scale
+    ) -> Self {
         var copy = self
         copy.lineScaleValue = resolve
         return copy
@@ -256,7 +282,9 @@ where Data.Element: Identifiable, Data.Element.ID: Sendable {
     }
 
     /// Resolves the label font per connector.
-    public func labelFont(by resolve: @escaping (Data.Element) -> Font) -> Self {
+    public func labelFont(
+        @NoteConnectorValueBuilder<Font> by resolve: @escaping (Data.Element) -> Font
+    ) -> Self {
         var copy = self
         copy.labelFontValue = resolve
         return copy
@@ -268,7 +296,9 @@ where Data.Element: Identifiable, Data.Element.ID: Sendable {
     }
 
     /// Resolves the text color, with nil inheriting the line color per connector.
-    public func labelColor(by resolve: @escaping (Data.Element) -> Color?) -> Self {
+    public func labelColor(
+        @NoteConnectorValueBuilder<Color?> by resolve: @escaping (Data.Element) -> Color?
+    ) -> Self {
         var copy = self
         copy.labelColorValue = resolve
         return copy
@@ -280,7 +310,9 @@ where Data.Element: Identifiable, Data.Element.ID: Sendable {
     }
 
     /// Resolves the label background, with nil removing the box per connector.
-    public func labelBackground(by resolve: @escaping (Data.Element) -> Color?) -> Self {
+    public func labelBackground(
+        @NoteConnectorValueBuilder<Color?> by resolve: @escaping (Data.Element) -> Color?
+    ) -> Self {
         var copy = self
         copy.labelBackgroundValue = resolve
         return copy
@@ -292,7 +324,9 @@ where Data.Element: Identifiable, Data.Element.ID: Sendable {
     }
 
     /// Resolves the segment carrying the label per connector.
-    public func labelPlacement(by resolve: @escaping (Data.Element) -> NoteConnectorStyle.LabelPlacement) -> Self {
+    public func labelPlacement(
+        @NoteConnectorValueBuilder<NoteConnectorStyle.LabelPlacement> by resolve: @escaping (Data.Element) -> NoteConnectorStyle.LabelPlacement
+    ) -> Self {
         var copy = self
         copy.labelPlacementValue = resolve
         return copy
@@ -304,7 +338,9 @@ where Data.Element: Identifiable, Data.Element.ID: Sendable {
     }
 
     /// Resolves the units of the label size per connector.
-    public func labelScale(by resolve: @escaping (Data.Element) -> NoteConnectorStyle.Scale) -> Self {
+    public func labelScale(
+        @NoteConnectorValueBuilder<NoteConnectorStyle.Scale> by resolve: @escaping (Data.Element) -> NoteConnectorStyle.Scale
+    ) -> Self {
         var copy = self
         copy.labelScaleValue = resolve
         return copy

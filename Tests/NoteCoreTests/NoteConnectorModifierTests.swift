@@ -11,9 +11,6 @@ struct NoteConnectorModifierTests {
         let id: String
         let connection: NoteConnection<String>
         let title: String?
-
-        /// Whether this link has no title.
-        var isUntitled: Bool { title == nil }
     }
 
     /// Two routes with different labels and endpoints.
@@ -53,6 +50,7 @@ struct NoteConnectorModifierTests {
                 labelScalesWithZoom: false, curvature: .init(minimum: 50, factor: 0.4), lineScalesWithZoom: false
             )
             #expect(record.style == expected)
+            #expect(content.resolvedStyle(for: link) == record.style)
         }
     }
 
@@ -70,7 +68,7 @@ struct NoteConnectorModifierTests {
                 visited.append(link.id)
                 return link.id == "ab" ? .gray : .blue
             }
-            .dash { $0.isUntitled ? [] : [4, 6] }
+            .dash { $0.title == nil ? [] : [4, 6] }
             .labelColor(nil)
             .labelBackground(nil)
             .lineScale(.screen)
@@ -90,22 +88,20 @@ struct NoteConnectorModifierTests {
 
     /// Each dynamic field uses the current element and the initializer's numeric rules.
     @Test func dynamicAttributes() {
-        let path = NoteConnectors(links, connection: \.connection)
+        let content = NoteConnectors(links, connection: \.connection)
             .route(.orthogonal)
-            .cornerRadius { $0.isUntitled ? -CGFloat.infinity : 8 }
-            .lineWidth { $0.isUntitled ? 2 : 1 }
-            .dashSpeed { $0.isUntitled ? CGFloat.nan : -5 }
-            .sourceMark { $0.isUntitled ? .none : .dot }
-            .targetMark { $0.isUntitled ? .arrow : .openArrow }
-        let labeled = path
-            .labelFont { $0.isUntitled ? .body : .title }
-            .labelColor { $0.isUntitled ? nil : .red }
-            .labelBackground { $0.isUntitled ? nil : .blue }
-            .labelPlacement { $0.isUntitled ? .middleSegment : .longestSegment }
-        let content = labeled
-            .labelScale { $0.isUntitled ? .screen : .world }
-            .lineScale { $0.isUntitled ? .world : .screen }
-            .curvature { .init(minimum: $0.isUntitled ? -1 : 20, factor: 0.5) }
+            .cornerRadius { $0.title == nil ? -CGFloat.infinity : 8 }
+            .lineWidth { $0.title == nil ? 2 : 1 }
+            .dashSpeed { $0.title == nil ? CGFloat.nan : -5 }
+            .sourceMark { $0.title == nil ? .none : .dot }
+            .targetMark { $0.title == nil ? .arrow : .openArrow }
+            .labelFont { $0.title == nil ? .body : .title }
+            .labelColor { $0.title == nil ? nil : .red }
+            .labelBackground { $0.title == nil ? nil : .blue }
+            .labelPlacement { $0.title == nil ? .middleSegment : .longestSegment }
+            .labelScale { $0.title == nil ? .screen : .world }
+            .lineScale { $0.title == nil ? .world : .screen }
+            .curvature { .init(minimum: $0.title == nil ? -1 : 20, factor: 0.5) }
         let styles = records(content).map(\.style)
         let first = NoteConnectorStyle(route: .orthogonal, cornerRadius: 8, lineWidth: 1, dashSpeed: -5,
             sourceMark: .dot, targetMark: .openArrow, labelFont: .title, labelColor: .red, labelBackground: .blue,

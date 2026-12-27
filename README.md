@@ -30,7 +30,7 @@ content, connectors between contents, Apple Pencil ink, and tables — drawn thr
 ```swift
 // Package.swift
 dependencies: [
-    .package(url: "https://github.com/1amageek/swift-note.git", from: "0.6.1"),
+    .package(url: "https://github.com/1amageek/swift-note.git", from: "0.7.0"),
 ],
 targets: [
     .target(name: "App", dependencies: [.product(name: "SwiftNote", package: "swift-note")]),
@@ -42,6 +42,7 @@ targets: [
 ### Contents and connectors
 
 ```swift
+import SwiftUI
 import SwiftNote
 
 struct Card: Identifiable { let id: String; var frame: CGRect; var title: String }
@@ -127,8 +128,21 @@ NoteConnectors(links, connection: \.connection)
 | `.labelPlacement` | `.middleSegment` | Use `.longestSegment` for the longest stretch |
 | `.labelScale`, `.lineScale` | `.world` | Use `.screen` to keep label size or line width, dashes, speed and open arrows in screen points |
 
-The existing `style:` closure remains available for sharing a `NoteConnectorStyle`
-with geometry calculations. Modifiers override individual fields on that base.
+Use the same declaration for drawing and geometry. On the main actor,
+`resolvedStyle(for:)` evaluates only the supplied link. Keep resolver inputs
+stable between measurement and drawing. If you pass a `style:` closure,
+modifiers override individual fields of the style it returns.
+
+```swift
+let connectors = NoteConnectors(links, connection: \.connection, label: \.title)
+    .route(.straight)
+    .stroke(.blue, lineWidth: 2)
+    .labelPlacement(.longestSegment)
+let geometry = NoteConnectorGeometry(
+    from: source, through: link.connection.joints, to: target,
+    style: connectors.resolvedStyle(for: link)
+)
+```
 
 ### Editing state, taps and drops
 
