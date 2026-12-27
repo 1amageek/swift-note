@@ -489,7 +489,7 @@ system's paste action as with Command-V.
 ## Holding Empty Space (2026-12-16)
 
 An app can take a hold on empty space (`onNoteHold`), for example to open its own menu at the
-place: a finger's long press on iOS (the press of the long-press menu, P-4), and on macOS a
+place: a finger's long press on iOS (the press of the long-press menu, P-4), and on either platform a
 secondary click (a right click, a two-finger click) or a left click held still. The note
 decides what empty space is and reports the hold as it goes, in the note's own space (points
 from its top left) and in the world; what opens and what is chosen are the app's. Without
@@ -499,8 +499,8 @@ click does nothing, a held click is a rectangle.
 | From | Event | Condition | Effects |
 |---|---|---|---|
 | rect (a press on empty space, the finger or the pointer not moved beyond `SurfaceHostView.menuSlop`) | held for the hold duration (`NoteHold.duration`, 0.35 s, on iOS and macOS; 2026-12-16, shorter than UIKit's 0.5 s: "長押し時間が少し長いな"; the paste and copy menus keep UIKit's when the app takes no holds) | the app gave `onNoteHold`; not editing, not read-only, no input extension claims the input, no viewport gesture | the rectangle is cancelled (no selection written, `ended(committed: false)`); the press is no tap and acts on nothing more; `began` with the press's point. The paste menu does not open |
-| idle (iOS) | a finger held for the same duration before the surface receives its first drag update | a pending touch began on empty space (same hit test as a secondary press), content interaction enabled, same hold conditions as above | report a press hold at the original touch location. Ignore delayed drag and tap events for this touch even after release or cancellation. The next touch acts normally |
-| idle (macOS) | a secondary mouse down | the same conditions; no port, start area, content or connector under the point | `began` with its point; no context menu |
+| idle (iOS) | a finger or primary pointer held for the same duration before the surface receives its first drag update | a pending touch began on empty space (same hit test as a secondary press), content interaction enabled, same hold conditions as above | report a press hold at the original touch location. Ignore delayed drag and tap events for this touch even after release or cancellation. The next touch acts normally |
+| idle (macOS and iOS) | a secondary mouse down | the same conditions; no port, start area, content or connector under the point | `began` with its point; no context menu |
 | holding | the finger or the pointer moves (the left or the secondary button held) | — | `moved` with its point |
 | holding | it is released | — | `ended` with its point |
 | holding | the long press is cancelled | — | `cancelled` |
@@ -510,12 +510,18 @@ click does nothing, a held click is a rectangle.
   `cancelled` once; nothing is reported outside a hold.
 - H-2: A hold writes no selection and emits no edit; it is the app's.
 - H-3: Each phase says what began the hold (`source`): a press held still (a long press, a
-  held click) or a secondary click, so an app can treat a click released at once apart.
+  held click) or a secondary click. The input kind (`isPointer`) stays fixed until termination.
+- On iPad the press observer forwards indirect pointer input only to opted-in notes.
+  A single unmodified primary press waits 0.35 s at the original point. Release, movement
+  over 10 pt, cancellation or reset before recognition leaves the regular gesture alone.
+  Secondary down requests a hold immediately. A consumed press cannot become a surface tap.
+  Direct touch and Pencil retain their own recognizers.
 
 | Contract | Evidence |
 |---|---|
 | A held press on empty space begins a hold that cancels its rectangle without a selection; its moves and release are reported in order with world points; no hold on content, read-only, while editing or with the input claimed; without `onNoteHold` the paste menu is as before; a secondary press begins one only on empty space | `NoteHoldTests` (the surface state; platform-free) |
 | A secondary click on empty space reports `began` and its release `ended`, on a content nothing; a left click held still past the hold duration reports a hold and no tap, one released at once is a tap (macOS, a real window) | `NoteInteractionIntegrationTests.secondaryClickHold`, `heldClickHold` |
+| iPad primary and secondary pointer phases, slop, cancellation, item exclusion and input identity | `NoteIOSInputTests`, `Verification/Interaction/PointerHold.tla` |
 | UIKit recognizes the hold before the first drag update, including cancellation, the next press and a press on content | `NoteIOSInputTests.holdBeforeDrag` and `Verification/Interaction/HoldOrdering.tla` (event ordering) |
 | The long press reports the hold's phases on iOS | `NoteIOSInputTests.hold` (simulator; the recognizer's handler is called with its states) |
 

@@ -121,11 +121,19 @@ extension WindowHostedTests {
     /// Sends a mouse event at a point in the note's top-left-origin coordinates.
     static func mouse(_ type: NSEvent.EventType, _ point: CGPoint, in window: NSWindow) {
         let location = NSPoint(x: point.x, y: size.height - point.y)
-        guard let event = NSEvent.mouseEvent(
+        guard var event = NSEvent.mouseEvent(
             with: type, location: location, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
             windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1
         ) else {
             preconditionFailure("Could not create a mouse event")
+        }
+        // The NSEvent factory gives even right clicks button zero. SwiftUI then starts
+        // a primary drag before AppKit delivers rightMouseDown to the host.
+        if type == .rightMouseDown || type == .rightMouseDragged || type == .rightMouseUp {
+            guard let raw = event.cgEvent else { preconditionFailure("Missing mouse event") }
+            raw.setIntegerValueField(.mouseEventButtonNumber, value: Int64(CGMouseButton.right.rawValue))
+            guard let secondary = NSEvent(cgEvent: raw) else { preconditionFailure("Invalid secondary event") }
+            event = secondary
         }
         // NSApplication.sendEvent sets `currentEvent`, whose modifiers the note reads.
         NSApplication.shared.sendEvent(event)
@@ -279,7 +287,7 @@ extension WindowHostedTests {
         #expect(board.holds.first?.location == CGPoint(x: 300, y: 200))
         #expect(board.holds.first?.worldLocation == CGPoint(x: 300, y: 200), "zoom 1, no offset")
         #expect(board.holds.last?.location == CGPoint(x: 330, y: 210))
-        #expect(board.holds.allSatisfy { $0.source == .secondaryClick })
+        #expect(board.holds.allSatisfy { $0.source == .secondaryClick && $0.isPointer })
 
         Self.mouse(.rightMouseDown, CGPoint(x: 80, y: 70), in: window)
         Self.mouse(.rightMouseUp, CGPoint(x: 80, y: 70), in: window)

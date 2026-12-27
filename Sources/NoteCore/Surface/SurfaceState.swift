@@ -52,9 +52,9 @@ final class SurfaceState<ID: Hashable & Sendable> {
     /// Keep the touch origin independent of the short double-click pairing window.
     @ObservationIgnored private var pendingTouch: CGPoint?
     /// What began the hold under way, while one is (H-1).
-    @ObservationIgnored private var holdSource: NoteHold.Source?
+    @ObservationIgnored private var activeHold: NoteHold?
     /// A hold is under way (H-1).
-    var isHolding: Bool { holdSource != nil }
+    var isHolding: Bool { activeHold != nil }
     /// The current press opened the long-press menu: its moves and release act on nothing
     /// and it is no tap. Reset when the next press begins.
     @ObservationIgnored var pressOpenedMenu = false
@@ -582,7 +582,7 @@ final class SurfaceState<ID: Hashable & Sendable> {
     /// edited, the note is not read-only, the input is not claimed and no viewport gesture runs:
     /// cancel an existing rectangle without selecting, or hit-test an idle secondary press
     /// or a touch awaiting its first drag update. A held press consumes its own release.
-    func beginHold(at screenPoint: CGPoint, fromPress: Bool) -> Bool {
+    func beginHold(at screenPoint: CGPoint, fromPress: Bool, isPointer: Bool = false) -> Bool {
         guard let holdHandler, !isHolding, editing == nil, !isReadOnly, !isInputClaimed, !isViewportGestureActive else { return false }
         let world = viewport.screenToWorld(screenPoint)
         if fromPress && machine.isRectangle {
@@ -590,21 +590,24 @@ final class SurfaceState<ID: Hashable & Sendable> {
         } else {
             guard !fromPress || pendingTouch != nil, machine.mode == .idle, isEmptyAt(world) else { return false }
         }
-        if fromPress {
+        // UIKit can deliver a delayed surface drag even after the button is up.
+        if fromPress || isPointer {
             pendingTouch = nil
             pressOpenedMenu = true
         }
         let source: NoteHold.Source = fromPress ? .press : .secondaryClick
-        holdSource = source
-        holdHandler(NoteHold(phase: .began, source: source, location: screenPoint, worldLocation: world))
+        let hold = NoteHold(phase: .began, source: source, location: screenPoint, worldLocation: world, isPointer: isPointer)
+        activeHold = hold
+        holdHandler(hold)
         return true
     }
 
     /// Reports a later phase of the hold under way; nothing when none is (H-1).
     func continueHold(_ phase: NoteHold.Phase, at screenPoint: CGPoint) {
-        guard let source = holdSource, phase != .began else { return }
-        if phase == .ended || phase == .cancelled { holdSource = nil }
-        holdHandler?(NoteHold(phase: phase, source: source, location: screenPoint, worldLocation: viewport.screenToWorld(screenPoint)))
+        guard let hold = activeHold, phase != .began else { return }
+        if phase == .ended || phase == .cancelled { activeHold = nil }
+        holdHandler?(NoteHold(phase: phase, source: hold.source, location: screenPoint,
+                              worldLocation: viewport.screenToWorld(screenPoint), isPointer: hold.isPointer))
     }
 
     // MARK: - Copy (SPEC, Copy)

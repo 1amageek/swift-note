@@ -179,7 +179,7 @@ public struct Note<ID: Hashable & Sendable, Contents: NoteContent>: View where C
             onMenuPress: { point in state.menuPress(at: point) },
             holds: NoteHostHolds(
                 isOffered: { state.holdHandler != nil },
-                begin: { point, fromPress in state.beginHold(at: point, fromPress: fromPress) },
+                begin: { point, fromPress in state.beginHold(at: point, fromPress: fromPress, isPointer: true) },
                 update: { phase, point in state.continueHold(phase, at: point) }
             ),
             copyActions: NoteHostCopyActions(
@@ -546,7 +546,7 @@ public struct Note<ID: Hashable & Sendable, Contents: NoteContent>: View where C
     }
 
     /// Takes holds on empty space (SPEC, Holding Empty Space): a finger's long press on iOS;
-    /// on macOS a secondary click (a right click, a two-finger click) or a left click held
+    /// on either platform a secondary click (a right click, a two-finger click) or a left click held
     /// still. The note decides what empty space is and reports each hold as it goes, `began`,
     /// `moved`, then `ended` or `cancelled`, at the point in the note's own space and in the
     /// world; it writes no selection and emits no edit. A long press then opens no paste menu:

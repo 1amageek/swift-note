@@ -28,6 +28,7 @@ final class SurfaceHostView<Content: View>: UIView, UIGestureRecognizerDelegate,
     /// is recognized after `NoteHold.duration`; otherwise after UIKit's.
     var holds = NoteHostHolds() {
         didSet {
+            presses.holds = holds
             let duration = holds.isOffered() ? NoteHold.duration : NoteHold.systemPressDuration
             if menuPress.minimumPressDuration != duration { menuPress.minimumPressDuration = duration }
         }
@@ -39,7 +40,7 @@ final class SurfaceHostView<Content: View>: UIView, UIGestureRecognizerDelegate,
     private(set) var openMenu: NoteHeldMenu?
     /// How far a finger held on a content may move and still open its menu, in points: the
     /// long press's own allowance (a farther move is a drag).
-    static var menuSlop: CGFloat { 10 }
+    static var menuSlop: CGFloat { PressObserver.menuSlop }
     private let presses = PressObserver()
     /// The fingers' long press that opens the menu with Paste (SPEC, Paste, P-4).
     let menuPress = UILongPressGestureRecognizer()

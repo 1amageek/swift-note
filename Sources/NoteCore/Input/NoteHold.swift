@@ -2,7 +2,7 @@ import CoreGraphics
 import Foundation
 
 /// A hold on the note's empty space (SPEC, Holding Empty Space), reported to the app as it
-/// goes: a finger's long press on iOS; on macOS a secondary click or a left click held still.
+/// goes: a finger's long press on iOS; on either platform a secondary click or a left click held still.
 public struct NoteHold: Equatable, Sendable {
     public enum Phase: Equatable, Sendable {
         /// The hold began at `location` (H-1: once).
@@ -19,13 +19,15 @@ public struct NoteHold: Equatable, Sendable {
     public enum Source: Equatable, Sendable {
         /// A press held still: a finger's long press, or a left click held.
         case press
-        /// A secondary click (macOS): a right click, a two-finger click.
+        /// A secondary click: a right click, a two-finger click.
         case secondaryClick
     }
 
     public let phase: Phase
     /// What began this hold; the same for each of its phases.
     public let source: Source
+    /// Whether this sequence began with a mouse or trackpad, including on iPad.
+    public let isPointer: Bool
     /// The point in the note's own space: points from its top left.
     public let location: CGPoint
     /// The same point in the world.
@@ -38,9 +40,10 @@ public struct NoteHold: Equatable, Sendable {
     /// default), kept by the paste and copy menus when the app takes no holds.
     static let systemPressDuration: TimeInterval = 0.5
 
-    public init(phase: Phase, source: Source = .press, location: CGPoint, worldLocation: CGPoint) {
+    public init(phase: Phase, source: Source = .press, location: CGPoint, worldLocation: CGPoint, isPointer: Bool = false) {
         self.phase = phase
         self.source = source
+        self.isPointer = isPointer || source == .secondaryClick
         self.location = location
         self.worldLocation = worldLocation
     }
@@ -51,7 +54,7 @@ public struct NoteHold: Equatable, Sendable {
 struct NoteHostHolds {
     /// Whether the app takes holds at all.
     var isOffered: @MainActor () -> Bool = { false }
-    /// Begins a hold at a point in the surface's space: on a held press (`fromPress`, the press's
+    /// Begins a pointer hold at a point in the surface's space: on a held press (`fromPress`, the press's
     /// rectangle is cancelled) or a secondary press on empty space; true when one began.
     var begin: @MainActor (CGPoint, _ fromPress: Bool) -> Bool = { _, _ in false }
     /// Reports a later phase of the hold under way.

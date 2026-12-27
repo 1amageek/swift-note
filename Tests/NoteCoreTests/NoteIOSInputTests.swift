@@ -90,6 +90,110 @@ struct NoteIOSInputTests {
         #expect(!host.canPerformAction(paste, withSender: nil), "nothing to paste: the action goes on up the chain")
     }
 
+    /// Pointer samples delivered directly to the recognizer of a window-hosted note.
+    private final class PointerSample: UITouch {
+        var point = CGPoint(x: 200, y: 150)
+        var kind = UITouch.TouchType.indirectPointer
+        override var type: UITouch.TouchType { kind }
+        override var tapCount: Int { 1 }
+        override func location(in view: UIView?) -> CGPoint { point }
+    }
+
+    private final class PointerEvent: UIEvent {
+        var buttons = ButtonMask.secondary
+        override var buttonMask: ButtonMask { buttons }
+    }
+
+    @Test("Secondary down opens an empty-space hold immediately, including a stationary release")
+    func pointerSecondary() throws {
+        let holds = Box<[NoteHold]>([])
+        let items = [Item(id: "a", frame: CGRect(x: 10, y: 10, width: 50, height: 50))]
+        let note = Note(selection: .constant(Set<String>())) {
+            NoteContents(items, frame: \.frame) { _ in Color.gray }
+        }.onNoteHold { holds.value.append($0) }
+        let (window, root) = Self.host(note)
+        defer { window.isHidden = true }
+        let host = try #require(Self.surfaceHost(in: root))
+        let observer = try #require(host.gestureRecognizers?.compactMap { $0 as? PressObserver }.first)
+        let click = PointerSample()
+        let event = PointerEvent()
+        observer.touchesBegan([click], with: event)
+        #expect(holds.value.first?.source == .secondaryClick)
+        #expect(holds.value.first?.isPointer == true)
+        observer.touchesEnded([click], with: event)
+        #expect(holds.value.map(\.phase) == [.began, .ended])
+        #expect(holds.value.allSatisfy { $0.location == click.point })
+        #expect(host.hosting.rootView.state.pressOpenedMenu)
+        observer.reset()
+        click.point = CGPoint(x: 30, y: 30)
+        observer.touchesBegan([click], with: event)
+        observer.touchesEnded([click], with: event)
+        #expect(holds.value.count == 2)
+        observer.reset()
+        click.point = CGPoint(x: 240, y: 120)
+        observer.touchesBegan([click], with: event)
+        click.point = CGPoint(x: 292, y: 120)
+        observer.touchesMoved([click], with: event)
+        observer.touchesCancelled([click], with: event)
+        observer.reset()
+        #expect(holds.value.suffix(3).map(\.phase) == [.began, .moved, .cancelled])
+        #expect(holds.value.last?.location == click.point)
+        #expect(!host.hosting.rootView.state.isHolding)
+    }
+
+    @Test("Only a stationary primary pointer opens a pointer hold. A quick click and a rectangle stay ordinary")
+    func pointerPrimary() async throws {
+        let holds = Box<[NoteHold]>([])
+        let note = Note(selection: .constant(Set<String>())) {
+            NoteContents([Item](), frame: \.frame) { _ in Color.gray }
+        }.onNoteHold { holds.value.append($0) }
+        let (window, root) = Self.host(note)
+        defer { window.isHidden = true }
+        let host = try #require(Self.surfaceHost(in: root))
+        let observer = try #require(host.gestureRecognizers?.compactMap { $0 as? PressObserver }.first)
+        let state = host.hosting.rootView.state
+        let pointer = NSNumber(value: UITouch.TouchType.indirectPointer.rawValue)
+        #expect(observer.allowedTouchTypes.isEmpty || observer.allowedTouchTypes.contains(pointer))
+        let event = PointerEvent()
+        event.buttons = .primary
+        let click = PointerSample()
+        observer.touchesBegan([click], with: event)
+        observer.touchesEnded([click], with: event)
+        #expect(!state.pressOpenedMenu)
+        observer.reset()
+        observer.touchesBegan([click], with: event)
+        click.point.x += 20
+        observer.touchesMoved([click], with: event)
+        observer.touchesEnded([click], with: event)
+        observer.reset()
+        #expect(!state.pressOpenedMenu)
+        let start = click.point
+        observer.touchesBegan([click], with: event)
+        click.point.x += 2
+        observer.touchesMoved([click], with: event)
+        #expect(holds.value.isEmpty)
+        let deadline = ContinuousClock.now + .seconds(3)
+        while holds.value.isEmpty && ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(holds.value.first?.location == start)
+        click.point.y -= 52
+        observer.touchesMoved([click], with: event)
+        observer.touchesEnded([click], with: event)
+        observer.reset()
+        #expect(holds.value.map(\.phase) == [.began, .moved, .ended])
+        #expect(holds.value.allSatisfy { $0.isPointer && $0.source == .press })
+        #expect(holds.value.last?.location == click.point)
+        #expect(!state.isHolding && state.pressOpenedMenu)
+        click.kind = .direct
+        observer.touchesBegan([click], with: event)
+        #expect(!state.pressOpenedMenu)
+        host.handleMenuPress(state: .began, at: click.point)
+        host.handleMenuPress(state: .ended, at: click.point)
+        #expect(holds.value.count == 5)
+        #expect(holds.value.last?.isPointer == false)
+    }
+
     @Test("A stationary touch can open a hold before SwiftUI sends a drag update")
     func holdBeforeDrag() throws {
         let holds = Box<[NoteHold]>([])
