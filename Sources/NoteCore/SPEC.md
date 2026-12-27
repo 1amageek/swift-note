@@ -893,7 +893,7 @@ connection drag of R-FLOW-2 in its undirected form.
 
 ## Data
 
-- The app supplies connectors with `.noteConnectors(_:connection:style:)`: any
+- The app supplies connectors with `NoteConnectors` (Stage 3a A-7): any
   `Identifiable` elements whose ID type is the contents' ID type, a key path to a
   `NoteConnection` (source and target `NoteEndpoint`s) and a per-connector
   `NoteConnectorStyle` (path: straight, curved or orthogonal; corner radius; color;
@@ -1336,7 +1336,8 @@ Note(selection: $selection, editing: $editing, viewport: $viewport) {
     NoteContents(cards, frame: \.frame) { card in CardView(card) }
         .editable { $0.isText }
     NoteContents(photos, frame: \.frame) { photo in PhotoView(photo) }
-    NoteConnectors(links, connection: \.connection) { link in NoteConnectorStyle(label: link.title) }
+    NoteConnectors(links, connection: \.connection, label: \.title)
+        .stroke(.gray, lineWidth: 2)
 }
 .onNoteEdit { edit in model.apply(edit) }
 ```
@@ -1363,11 +1364,24 @@ Note(selection: $selection, editing: $editing, viewport: $viewport) {
   selection decoration and accessory.
 - A-6: `NoteContent` is the public protocol of declarations; its one requirement is
   called by the note, not by apps.
+- A-7: `NoteConnectors` takes the data, connection and an optional label key path
+  (String or String?). Appearance is declared with fixed or per-element modifiers.
+  Each copy owns its settings. The last assignment to a field wins. A stroke without
+  a width and a dash without a speed preserve those fields. Explicit nil clears a
+  label color or background. Screen and world sizing for lines and labels are independent.
+  The existing style closure remains a supported base for clients sharing resolved
+  geometry. With no overrides its result (or the default style) is unchanged.
+  Construction reads no elements. At declaration on the main actor, each winning
+  resolver runs once per element. O(1) settings per collection, one ordered pass over
+  elements, no retained resolver in a record. Identity, endpoints, joints and label
+  survive modifiers. Use the same numeric normalization as the style initializer.
+  The resolved record feeds the existing index, geometry, input and renderer.
 
 ## Verification
 
 | Contract | Evidence |
 |---|---|
+| A-7 overwrite, independence and deferred evaluation | `Verification/ConnectorModifiers`, `NoteConnectorModifierTests`, `NoteConnectorIntegrationTests` |
 | A-1 builder forms, several collections, shared ID, duplicates across collections | unit tests on the declaration |
 | A-2, A-3 | existing integration tests migrated to the new shape; a test with two collections of different types (order, hit, edits) |
 | A-1..A-4 builder forms, index across collections of different types, duplicate across collections, on-demand behavior | `NoteDeclarationTests` (mutant: collections read in reverse order, fails it) |

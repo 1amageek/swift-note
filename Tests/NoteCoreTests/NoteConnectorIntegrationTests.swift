@@ -74,9 +74,10 @@ extension WindowHostedTests {
                     .parent(\.parent)
                     .container(\.isGroup)
                     .behindConnectors(\.isGroup)
-                    NoteConnectors(board.links, connection: \.connection) { [route = board.route] _ in
-                        NoteConnectorStyle(route: route, color: .red, lineWidth: 3, targetMark: .none)
-                    }
+                    NoteConnectors(board.links, connection: \.connection)
+                        .route(board.route)
+                        .stroke(.red, lineWidth: 3)
+                        .targetMark(.none)
                 }
                 .noteConnectionRule { [rejects = board.rejects] in
                         $0.source.content != $0.target.content && !rejects.contains($0.target.content)

@@ -1,7 +1,16 @@
 import SwiftUI
 
-/// How one connector looks. The app decides it per connector.
+/// The resolved appearance used for connector geometry, hit testing and drawing.
+/// Declare appearance on `NoteConnectors` when building a note.
 public struct NoteConnectorStyle: Sendable, Hashable {
+
+    /// The coordinate system for a line or label.
+    public enum Scale: Sendable, Hashable {
+        /// Sizes follow the zoom of the note.
+        case world
+        /// Sizes stay in screen points.
+        case screen
+    }
 
     public enum Route: Sendable, Hashable {
         /// A straight line between the ends.
@@ -91,6 +100,16 @@ public struct NoteConnectorStyle: Sendable, Hashable {
     /// scale with the zoom either way.
     public var lineScalesWithZoom: Bool
 
+    /// Clamps the corner radius for both style construction and declarations.
+    static func normalizedRadius(_ radius: CGFloat) -> CGFloat {
+        radius.isFinite ? max(0, radius) : 0
+    }
+
+    /// Keeps a nonfinite speed from entering dash phase arithmetic.
+    static func normalizedSpeed(_ speed: CGFloat) -> CGFloat {
+        speed.isFinite ? speed : 0
+    }
+
     public init(
         route: Route = .curved,
         cornerRadius: CGFloat = 0,
@@ -110,11 +129,11 @@ public struct NoteConnectorStyle: Sendable, Hashable {
         lineScalesWithZoom: Bool = true
     ) {
         self.route = route
-        self.cornerRadius = cornerRadius.isFinite ? max(0, cornerRadius) : 0
+        self.cornerRadius = Self.normalizedRadius(cornerRadius)
         self.color = color
         self.lineWidth = lineWidth
         self.dash = dash
-        self.dashSpeed = dashSpeed.isFinite ? dashSpeed : 0
+        self.dashSpeed = Self.normalizedSpeed(dashSpeed)
         self.sourceMark = sourceMark
         self.targetMark = targetMark
         self.label = label

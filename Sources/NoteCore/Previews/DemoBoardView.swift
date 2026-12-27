@@ -68,7 +68,10 @@ struct DemoBoardView: View {
                 }
             }
             .connectable { !$0.kind.isShape }
-            NoteConnectors(board.links, connection: \.connection) { $0.style }
+            NoteConnectors(board.links, connection: \.connection, label: \.label)
+                .route(by: \.route)
+                .cornerRadius(by: \.cornerRadius)
+                .stroke(Color(white: 0.4), lineWidth: 1.5)
         }
         .noteSelectionDecoration(board.usesKeynoteLook ? DemoSelectionLook.draw : { context, selection in
             NoteSelectionDecoration.drawStandard(in: &context, selection)

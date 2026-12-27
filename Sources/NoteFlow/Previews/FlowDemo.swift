@@ -148,9 +148,8 @@ struct FlowDemoView: View {
                 }
                 .connectable { _ in true }
                 .resizeRule { _ in .fixed }
-                NoteConnectors(graph.edges, connection: \.connection) { _ in
-                    NoteConnectorStyle(route: .curved, color: Color(white: 0.45), lineWidth: 2)
-                }
+                NoteConnectors(graph.edges, connection: \.connection)
+                    .lineWidth(2)
             }
             .flowConnectionRule(graph.rule, connections: graph.edges.map(\.connection), portKind: FlowDemoGraph.portKind)
             .onNoteEdit { graph.apply($0) }

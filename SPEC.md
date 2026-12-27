@@ -196,7 +196,7 @@ Priority: **M** must, **S** should, **C** could.
 | NF-PERF-4 | During a drag or resize, the framework holds the per-frame geometry and draws from it; the app's data is written once at commit. |
 | NF-PERF-5 | Viewport changes do not re-evaluate content declarations; only framework state and rendering change. |
 | NF-CONC-1 | The app's data is the single source of truth for contents, connectors and their geometry (O-OWNER, option a). Framework state (viewport if not bound, hover, in-flight interactions) is `@MainActor`. Rendering uses a value snapshot and does not read MainActor state while drawing. |
-| NF-API-1 | Public contracts are protocols. Declared content resolves to concrete generic types through a result builder, as `MapContent` does; no existential storage on hot paths. |
+| NF-API-1 | Public contracts are protocols. Declared content resolves to concrete generic types through a result builder, as `MapContent` does; no existential storage on hot paths. Declaration initializers describe content and structural bindings. Chainable value modifiers describe appearance and optional behavior on the owning declaration (NoteCore A-7 for connectors). |
 | NF-NAME-1 | Top-level public names must not collide with SDK types that apps import alongside (verified collisions include SwiftUI `Document`, `Link`, `Label`, `Scene`; SwiftUICore `Anchor`, `Animation`, `Edge`, `Path`, `Shape`, `Group`, `Canvas`, `Layout`, `Transition`). No public type may share a module's name. |
 
 ## 7. Baseline Contracts

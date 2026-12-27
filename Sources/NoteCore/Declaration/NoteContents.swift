@@ -205,32 +205,3 @@ where Data.Element: Identifiable, Data.Element.ID: Sendable {
         return copy
     }
 }
-
-/// A collection of connectors between contents (Stage 2h): each element names its two ends
-/// in `connection`; `style` decides its look. A connector whose end is not a present
-/// content is not drawn and is reported as `NoteIssue.danglingConnector`.
-public struct NoteConnectors<Data: RandomAccessCollection>: NoteContent
-where Data.Element: Identifiable, Data.Element.ID: Sendable {
-
-    public typealias ID = Data.Element.ID
-
-    let data: Data
-    let connection: KeyPath<Data.Element, NoteConnection<ID>>
-    let style: (Data.Element) -> NoteConnectorStyle
-
-    public init(
-        _ data: Data,
-        connection: KeyPath<Data.Element, NoteConnection<ID>>,
-        style: @escaping (Data.Element) -> NoteConnectorStyle = { _ in NoteConnectorStyle() }
-    ) {
-        self.data = data
-        self.connection = connection
-        self.style = style
-    }
-
-    @MainActor public func _declare(into declaration: inout NoteDeclaration<ID>) {
-        for element in data {
-            declaration.connectors.append(ConnectorRecord(id: element.id, connection: element[keyPath: connection], style: style(element)))
-        }
-    }
-}

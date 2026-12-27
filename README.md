@@ -89,37 +89,46 @@ collections of different types can sit in one note, in drawing order.
 
 ### Connector styles
 
-`NoteConnectors` takes a style per connector. Every option has a default, so a style
-names only what differs.
+Give `NoteConnectors` the links, their connections and an optional label key path
+(`String` or `String?`). Describe their appearance with modifiers.
 
 ```swift
-NoteConnectors(links, connection: \.connection) { link in
-    NoteConnectorStyle(
-        route: link.connection.joints.isEmpty ? .curved : .straight,
-        color: .gray,
-        lineWidth: 1.5,
-        dash: [5, 5],
-        dashSpeed: 30,                          // moving dashes, source to target
-        targetMark: .openArrow,                 // or .arrow, .dot, .none
-        label: link.title,
-        labelBackground: Color(white: 0.95),
-        labelPlacement: .longestSegment,        // on routes through joints
-        labelScalesWithZoom: false,             // text stays the same size on screen
-        curvature: .init(minimum: 50, factor: 0.4),
-        lineScalesWithZoom: false               // width and dashes stay in screen points
-    )
-}
+NoteConnectors(links, connection: \.connection, label: \.title)
+    .route { $0.connection.joints.isEmpty ? .curved : .straight }
+    .curvature(minimum: 50, factor: 0.4)
+    .stroke(.gray, lineWidth: 1.5)
+    .dash([5, 5], speed: 30)
+    .targetMark(.openArrow)
+    .labelBackground(Color(white: 0.95))
+    .labelPlacement(.longestSegment)
+    .labelScale(.screen)
+    .lineScale(.screen)
 ```
 
-| Option | Default | Effect |
+Each attribute accepts a fixed value or a function of the link. The last assignment
+to each attribute wins. Setting a color alone preserves the width, and setting a
+dash pattern alone preserves its speed.
+
+```swift
+NoteConnectors(links, connection: \.connection)
+    .stroke { selection.contains($0.id) ? .accentColor : .gray }
+    .lineWidth { selection.contains($0.id) ? 3 : 1.5 }
+```
+
+| Modifier | Default | Effect |
 |---|---|---|
-| `route` | `.curved` | `.straight`, `.curved` (leaves and enters along each port's direction) or `.orthogonal` |
-| `cornerRadius` | `0` | Rounds the corners of straight routes through joints and of orthogonal routes |
-| `sourceMark`, `targetMark` | `.none`, `.arrow` | `.arrow`, `.openArrow` (two strokes in the line's width and dash), `.dot`, `.none` |
-| `labelPlacement` | `.middleSegment` | `.longestSegment` keeps the label on the longest stretch of a route with several segments |
-| `labelScalesWithZoom` | `true` | `false` draws the label at the same size on screen at every zoom |
-| `curvature` | `max(24, length × 0.35)` | How far curved routes bend: `max(minimum, length × factor)` |
-| `lineScalesWithZoom` | `true` | `false` keeps width, dashes and dash speed in screen points at every zoom |
+| `.route` | `.curved` | Straight, curved along port directions, or orthogonal |
+| `.cornerRadius` | `0` | Rounds straight and orthogonal corners |
+| `.curvature` | `max(24, length × 0.35)` | Sets how far a curved route bends |
+| `.stroke`, `.lineWidth` | Gray (white 0.45), 1.5 | Sets color and width |
+| `.dash`, `.dashSpeed` | Solid, stationary | Positive speed moves dashes toward the target, negative toward the source |
+| `.sourceMark`, `.targetMark` | `.none`, `.arrow` | Chooses `.arrow`, `.openArrow`, `.dot` or `.none` |
+| `.labelFont`, `.labelColor`, `.labelBackground` | `.caption`, line color, white | A nil color inherits the line color. A nil background removes the box. |
+| `.labelPlacement` | `.middleSegment` | Use `.longestSegment` for the longest stretch |
+| `.labelScale`, `.lineScale` | `.world` | Use `.screen` to keep label size or line width, dashes, speed and open arrows in screen points |
+
+The existing `style:` closure remains available for sharing a `NoteConnectorStyle`
+with geometry calculations. Modifiers override individual fields on that base.
 
 ### Editing state, taps and drops
 
